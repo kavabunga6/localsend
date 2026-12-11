@@ -57,6 +57,10 @@ def prepare_windows(base):
 def prepare_mac(base):
     root=base/'app/macos'
     proj=root/'Runner.xcodeproj/project.pbxproj'
+    # Current Xcode toolchains require a deployment target of at least macOS 12.
+    change(root/'Podfile', "'11.0'", "'12.0'", 2)
+    change(proj, 'MACOSX_DEPLOYMENT_TARGET = 11.0;', 'MACOSX_DEPLOYMENT_TARGET = 12.0;', 6)
+    change(proj, 'MACOSX_DEPLOYMENT_TARGET = 10.15;', 'MACOSX_DEPLOYMENT_TARGET = 12.0;', 3)
     # Never use the original author's signing team or application container.
     change(root/'Runner/Configs/AppInfo.xcconfig','org.localsend.localsendApp','local.receivetab.preview')
     change(proj,'org.localsend.localsendApp.ShareExtension','local.receivetab.preview.ShareExtension',3)
@@ -84,6 +88,8 @@ def prepare_mac(base):
     data=plistlib.loads(info.read_bytes())
     require(data.get('NSLocalNetworkUsageDescription'), 'Missing network permission text.')
     data.pop('AppIdentifierPrefix',None)
+    data.pop('NSServices',None)
+    data['CFBundleName']='Receive Tab Preview'
     data['CFBundleDisplayName']='Receive Tab Preview'
     info.write_bytes(plistlib.dumps(data))
     require('3W7H4PYMCV' not in proj.read_text(), 'Unexpected signing team.')
@@ -95,6 +101,7 @@ def desktop(base, target, out, version_name):
     require(version.get('frameworkRevision')==REV, 'Use Flutter '+FLUTTER+' at commit '+REV)
     run(base,'rustc','--version')
     if target=='macos':
+        os.environ['MACOSX_DEPLOYMENT_TARGET'] = '12.0'
         run(base,'xcodebuild','-version')
         run(base,'pod','--version')
     app=base/'app'
@@ -123,11 +130,19 @@ def desktop(base, target, out, version_name):
         bundle=app/'build/macos/Build/Products/Release/LocalSend.app'
         require((bundle/'Contents/MacOS/LocalSend').is_file(), 'No Mac executable.')
         require(not list(bundle.rglob('*.appex')), 'Unexpected extension in ad-hoc build.')
-        require(plistlib.loads((bundle/'Contents/Info.plist').read_bytes())['CFBundleIdentifier']=='local.receivetab.preview','Wrong bundle ID.')
+        info = plistlib.loads((bundle/'Contents/Info.plist').read_bytes())
+        require(info['CFBundleIdentifier']=='local.receivetab.preview','Wrong bundle ID.')
+        require(info.get('LSMinimumSystemVersion')=='12.0', 'Unexpected minimum macOS version.')
+        require('NSServices' not in info, 'Preview must not register the upstream system service.')
         run(app,'codesign','--verify','--deep','--strict','--verbose=2',bundle)
         signature=sp.run(['codesign','-dvv',str(bundle)],capture_output=True,check=True,text=True)
         require('Signature=adhoc' in signature.stderr, 'Expected ad hoc signature.')
-        for binary in [bundle/'Contents/MacOS/LocalSend', *bundle.rglob('*.dylib')]:
+        framework_binaries = [
+            p for p in bundle.rglob('*')
+            if p.is_file() and not p.is_symlink()
+            and any(parent.suffix == '.framework' and parent.stem == p.name for parent in p.parents)
+        ]
+        for binary in [bundle/'Contents/MacOS/LocalSend', *bundle.rglob('*.dylib'), *framework_binaries]:
             run(app,'lipo','-verify_arch','arm64','x86_64',binary)
         entitlements = sp.run(['codesign','-d','--entitlements','-',str(bundle)],
                               capture_output=True,check=True).stdout
