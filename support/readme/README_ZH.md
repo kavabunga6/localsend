@@ -1,3 +1,5 @@
+> 此页是 LocalSend 上游文档。此分支的功能、构建和支持说明请参阅[分支 README](/README.md)。
+
 # LocalSend
 
 [![CI 状态][ci-badge]][ci-workflow]
