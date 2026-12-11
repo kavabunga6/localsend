@@ -33,6 +33,19 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           rustup toolchain install --profile minimal
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Select a macOS 26 SDK
+        shell: bash
+        run: |
+          developer=''
+          for xcode in /Applications/Xcode_26*.app; do
+            test -d "$xcode/Contents/Developer" || continue
+            if DEVELOPER_DIR="$xcode/Contents/Developer" xcrun --sdk macosx --show-sdk-version | grep -Eq '^26([.]|$)'; then
+              developer="$xcode/Contents/Developer"
+            fi
+          done
+          test -n "$developer"
+          echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$developer" xcodebuild -version
       - name: Package from the tagged checkout
         run: python3 support/scripts/build_receive_desktop.py macos --out release-out --version-name 1.19.4
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
