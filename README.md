@@ -1,14 +1,14 @@
 # LocalSend Receive
 
-An independent fork of [LocalSend](https://github.com/localsend/localsend), based on v1.19.0. Send files directly between our Windows, macOS and Android clients on the same local network. No account, external relay, shared folder or custom Wi-Fi driver is needed for local transfers. This does not implement Apple AirDrop.
+An independent fork of [LocalSend](https://github.com/localsend/localsend), based on v1.19.1. Send files directly between our Windows, macOS and Android clients on the same local network. No account, external relay, shared folder or custom Wi-Fi driver is needed for local transfers. This does not implement Apple AirDrop.
 
 [Русский: инструкция и устранение проблем](docs/user-guide.ru.md) · [Build and verification](docs/builds.md) · [Security model](SECURITY.md)
 
 ## What differs from upstream LocalSend
 
-The comparison is against [upstream v1.19.0](https://github.com/localsend/localsend/releases/tag/v1.19.0), not newer upstream releases. See the [actual branch diff](https://github.com/localsend/localsend/compare/v1.19.0...kavabunga6:localsend:receive-tab).
+The comparison is against [upstream v1.19.1](https://github.com/localsend/localsend/releases/tag/v1.19.1), not newer upstream releases. See the [actual branch diff](https://github.com/localsend/localsend/compare/v1.19.1...kavabunga6:localsend:receive-tab).
 
-| Area | Upstream v1.19.0 | This fork |
+| Area | Upstream v1.19.1 | This fork |
 | --- | --- | --- |
 | Visibility | The receiving service is controlled separately from the active tab. | Open **Receive** to be discoverable and accept files; leaving closes the listener. Windows keeps receiving when an open, visible window only loses focus if session-lock notifications are available. |
 | Automatic acceptance | Upstream Quick Save and favorite-based controls. | Automatic receipt requires explicit trust after comparing device fingerprints, tied to the peer's TLS identity. A matching name or favorite is not enough. |

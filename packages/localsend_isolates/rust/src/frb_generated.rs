@@ -44,7 +44,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1588745631;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 438356281;
 
 // Section: executor
 
@@ -4643,9 +4643,11 @@ impl SseDecode for crate::api::http::ResultWithPublicKeyRegisterResponseDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_publicKey = <Option<String>>::sse_decode(deserializer);
+        let mut var_certFingerprint = <Option<String>>::sse_decode(deserializer);
         let mut var_body = <crate::api::model::RegisterResponseDto>::sse_decode(deserializer);
         return crate::api::http::ResultWithPublicKeyRegisterResponseDto {
             public_key: var_publicKey,
+            cert_fingerprint: var_certFingerprint,
             body: var_body,
         };
     }
@@ -6144,6 +6146,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::http::ResultWithPublicKeyRegi
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.public_key.into_into_dart().into_dart(),
+            self.cert_fingerprint.into_into_dart().into_dart(),
             self.body.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -7704,6 +7707,7 @@ impl SseEncode for crate::api::http::ResultWithPublicKeyRegisterResponseDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Option<String>>::sse_encode(self.public_key, serializer);
+        <Option<String>>::sse_encode(self.cert_fingerprint, serializer);
         <crate::api::model::RegisterResponseDto>::sse_encode(self.body, serializer);
     }
 }

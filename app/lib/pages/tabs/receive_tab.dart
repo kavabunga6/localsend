@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
+import 'package:localsend_app/pages/changelog_page.dart';
 import 'package:localsend_app/pages/receive_history_page.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:localsend_app/provider/whats_new_provider.dart';
 import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/receive_strings.dart';
+import 'package:localsend_app/widget/dialogs/whats_new_dialog.dart';
 import 'package:localsend_app/widget/nearby_transfer_surface.dart';
+import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
@@ -51,6 +56,7 @@ class ReceiveTab extends StatelessWidget {
                   ),
                 ],
               ),
+              const _WhatsNewBanner(),
               const SizedBox(height: 12),
               DecoratedBox(
                 decoration: BoxDecoration(
@@ -121,6 +127,64 @@ class ReceiveTab extends StatelessWidget {
                   Text(t.receiveTab.infoBox.port, style: theme.textTheme.labelMedium),
                   SelectableText(server?.port.toString() ?? '–'),
                 ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Announces the release the app was just updated to, see [whatsNewBannerProvider].
+class _WhatsNewBanner extends StatelessWidget {
+  const _WhatsNewBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final release = context.watch(whatsNewBannerProvider);
+    if (release == null) {
+      return const SizedBox();
+    }
+
+    void dismiss() => context.ref.notifier(whatsNewBannerProvider).setState((_) => null);
+
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      margin: const EdgeInsets.only(right: 8),
+      clipBehavior: Clip.antiAlias,
+      shape: const StadiumBorder(),
+      color: colors.secondaryContainerIfDark,
+      child: InkWell(
+        onTap: () async {
+          final ref = context.ref;
+          final showChangelog = await WhatsNewDialog.open(context, release);
+          // Dismissing removes this widget, so the context is no longer usable afterwards.
+          ref.notifier(whatsNewBannerProvider).setState((_) => null);
+          if (showChangelog) {
+            await ref.global.dispatchAsync(NavigateAction.push(const ChangelogPage()));
+          }
+        },
+        child: Padding(
+          padding: const EdgeInsets.only(left: 12),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.auto_awesome, size: 18, color: colors.primary),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  t.whatsNewPage.title(version: release.version),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                onPressed: dismiss,
+                tooltip: t.general.close,
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close),
               ),
             ],
           ),

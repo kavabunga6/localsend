@@ -12,6 +12,7 @@ import 'package:localsend_app/provider/selection/selected_sending_files_provider
 import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/widget/nearby_transfer_surface.dart';
 import 'package:localsend_app/widget/responsive_builder.dart';
+import 'package:localsend_app/widget/tv_side_menu_focus.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 enum HomeTab {
@@ -108,54 +109,52 @@ class _HomePageState extends State<HomePage> with Refena {
       child: ResponsiveBuilder(
         builder: (sizingInformation) {
           return Scaffold(
-            body: Row(
-              children: [
-                if (!sizingInformation.isMobile)
-                  _TransferSidebar(
-                    current: vm.currentTab,
-                    compact: !sizingInformation.isDesktop,
-                    onSelect: vm.changeTab,
-                  ),
-                Expanded(
-                  child: SafeArea(
-                    left: sizingInformation.isMobile,
-                    child: Stack(
-                      children: [
-                        PageView(
-                          controller: vm.controller,
-                          physics: const NeverScrollableScrollPhysics(),
-                          children: const [
-                            ReceiveTab(),
-                            SendTab(),
-                            SettingsTab(),
-                          ],
-                        ),
-                        if (_dragAndDropIndicator)
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: ColoredBox(
-                                color: Theme.of(context).colorScheme.surface.withValues(alpha: .96),
-                                child: Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(24),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const NearbySignal(active: true, icon: Icons.file_upload_outlined, size: 96),
-                                        const SizedBox(height: 12),
-                                        Text(t.sendTab.placeItems, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
-                                      ],
-                                    ),
-                                  ),
+            body: TvSideMenuFocus(
+              selectedIndex: vm.currentTab.index,
+              menu: sizingInformation.isMobile
+                  ? null
+                  : _TransferSidebar(
+                      current: vm.currentTab,
+                      compact: !sizingInformation.isDesktop,
+                      onSelect: vm.changeTab,
+                    ),
+              page: SafeArea(
+                left: sizingInformation.isMobile,
+                child: Stack(
+                  children: [
+                    PageView(
+                      controller: vm.controller,
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: const [
+                        ReceiveTab(),
+                        SendTab(),
+                        SettingsTab(),
+                      ],
+                    ),
+                    if (_dragAndDropIndicator)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: ColoredBox(
+                            color: Theme.of(context).colorScheme.surface.withValues(alpha: .96),
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const NearbySignal(active: true, icon: Icons.file_upload_outlined, size: 96),
+                                    const SizedBox(height: 12),
+                                    Text(t.sendTab.placeItems, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
+                                  ],
                                 ),
                               ),
                             ),
                           ),
-                      ],
-                    ),
-                  ),
+                        ),
+                      ),
+                  ],
                 ),
-              ],
+              ),
             ),
             bottomNavigationBar: sizingInformation.isMobile
                 ? NavigationBar(

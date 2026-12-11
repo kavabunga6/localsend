@@ -26,7 +26,7 @@ def tree(src, dest):
     require('channel = "'+RUST+'"' in (src/'rust-toolchain.toml').read_text(), 'Rust pin changed.')
     inputs = ('app','packages',
                 'Cargo.toml','Cargo.lock','cli','server','pubspec.yaml','pubspec.lock',
-                'rust-toolchain.toml','.fvmrc','LICENSE','README.md')
+                'rust-toolchain.toml','.fvmrc','LICENSE','README.md','support/build/windows/x64')
     run(src, 'git', 'diff', '--quiet', 'HEAD', '--', *inputs)
     files = run(src,'git','ls-files','-z','--',*inputs,capture=True).split('\0')
     for rel in filter(None,files):
@@ -118,6 +118,8 @@ def desktop(base, target, out, version_name):
             require((release/part).is_file() and (release/part).stat().st_size>0, 'Missing release component '+part)
         # Portable profile. Never move a used settings.json between devices.
         (release/'settings.json').write_text('{}\n',encoding='utf-8')
+        for dll in ('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll'):
+            shutil.copy2(base/'support/build/windows/x64'/dll, release/dll)
         shutil.copy2(base/'LICENSE',release/'LICENSE.txt')
         artifact=out/f'ReceiveTab-{version_name}-windows-x64-unsigned.zip'
         with zipfile.ZipFile(artifact,'x',zipfile.ZIP_DEFLATED) as z:

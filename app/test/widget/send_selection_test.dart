@@ -12,6 +12,7 @@ import 'package:localsend_app/pages/tabs/send_tab_vm.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
+import 'package:localsend_app/provider/tv_provider.dart';
 import 'package:localsend_app/widget/dialogs/add_file_dialog.dart';
 import 'package:localsend_app/widget/file_selection_card.dart';
 import 'package:localsend_app/widget/file_thumbnail.dart';
@@ -66,6 +67,7 @@ Future<void> _pumpSend(
     RefenaScope(
       overrides: [
         persistenceProvider.overrideWithValue(MockPersistenceService()),
+        tvProvider.overrideWithValue(false),
         parentIsolateProvider.overrideWithNotifier((_) => IsolateController(initialState: ParentIsolateState.initial(_SyncState()))),
         animationProvider.overrideWithBuilder((_) => false),
         selectedSendingFilesProvider.overrideWithNotifier((_) => _Selection(count)),
@@ -85,7 +87,7 @@ Future<void> _pumpSend(
         ),
       ],
       child: MaterialApp(
-        theme: getTheme(ColorMode.localsend, Colors.teal, Brightness.light, null),
+        theme: getTheme(ColorMode.localsend, Colors.teal, Brightness.light, null, isTv: false),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
           child: child!,

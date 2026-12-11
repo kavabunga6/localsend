@@ -1,6 +1,5 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
+import 'package:localsend_isolates/util/sleep.dart';
 
 class RotatingWidget extends StatefulWidget {
   final Duration duration;
@@ -20,39 +19,69 @@ class RotatingWidget extends StatefulWidget {
   State<RotatingWidget> createState() => RotatingWidgetState();
 }
 
-class RotatingWidgetState extends State<RotatingWidget> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+class RotatingWidgetState extends State<RotatingWidget> {
+  static const _fps = 30;
+  static const _tickDuration = 1000 ~/ _fps; // in milliseconds
+  static const _maxRadians = 6.28; // 360 degrees in radians
+  double _angle = 0; // in radians
+  double _anglePerTick = 0;
+  bool _looping = false;
+  bool _ticking = true;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: widget.duration);
-    if (widget.spinning) unawaited(_controller.repeat());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _updateAnglePerTick();
+      _loop();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _ticking = TickerMode.valuesOf(context).enabled;
+    _loop();
   }
 
   @override
   void didUpdateWidget(RotatingWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.spinning != oldWidget.spinning || widget.duration != oldWidget.duration) {
-      _controller.duration = widget.duration;
-      if (widget.spinning) {
-        unawaited(_controller.repeat());
-      } else {
-        _controller.stop();
-      }
+    _loop();
+  }
+
+  void _updateAnglePerTick() {
+    _anglePerTick = _maxRadians / (widget.duration.inMilliseconds / _tickDuration);
+    if (widget.reverse) {
+      _anglePerTick = -_anglePerTick;
     }
   }
 
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
+  /// This loop has a much greater performance than using [AnimationController].
+  void _loop() async {
+    if (_looping) {
+      return;
+    }
+    _looping = true;
+    while (mounted && widget.spinning && _ticking) {
+      if (!WidgetsBinding.instance.framesEnabled) {
+        await WidgetsBinding.instance.endOfFrame; // app hidden: wait for resume
+      }
+      await sleepAsync(_tickDuration);
+      if (!mounted || !widget.spinning || !_ticking) {
+        break;
+      }
+      setState(() {
+        _angle = (_angle + _anglePerTick) % _maxRadians;
+      });
+    }
+    _looping = false;
   }
 
   @override
   Widget build(BuildContext context) {
-    return RotationTransition(
-      turns: widget.reverse ? ReverseAnimation(_controller) : _controller,
+    return Transform.rotate(
+      angle: _angle,
       child: widget.child,
     );
   }
