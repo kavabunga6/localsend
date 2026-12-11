@@ -10,7 +10,7 @@ An independent fork of [LocalSend](https://github.com/localsend/localsend), base
 2. On the sender, open **Send**, select files, and choose the destination under nearby devices. If it does not appear, use the manual-send control and switch to **IP**.
 3. Accept the request on the destination. For a device you control, verify the fingerprints shown on both devices before granting automatic reception.
 
-Receive is off by default. Switching away from Receive, hiding or minimizing the window, or putting the mobile app in the background stops incoming transfers. Other devices can take several seconds to remove a previously discovered entry. Opening **Send** does not open a receiving server. Web-link sending and receiving are disabled in this fork.
+Receive is off by default. Switching away from Receive, hiding or minimizing the window, or putting the mobile app in the background stops incoming transfers. On Windows, switching focus to another app while Receive is still open does not stop reception when session-lock protection is available. Other devices can take several seconds to remove a previously discovered entry. Opening **Send** does not open a receiving server. Web-link sending and receiving are disabled in this fork. New profiles use the system device name by default; a saved custom name can be kept or reset in Settings.
 
 ## Preview status
 
