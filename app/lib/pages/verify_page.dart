@@ -88,22 +88,24 @@ class _VerifyPageState extends State<VerifyPage> {
             FilledButton.icon(
               icon: const Icon(Icons.verified_user_outlined),
               label: Text(ReceiveStrings(context).confirm, textAlign: TextAlign.center),
-              onPressed: _saving ? null : () async {
-                setState(() => _saving = true);
-                bool ok = false;
-                try {
-                  ok = await widget.confirmSender!();
-                } catch (_) {
-                  // Fail closed; do not claim a pairing was persisted.
-                }
-                if (!context.mounted) return;
-                if (ok) {
-                  Navigator.of(context).pop();
-                } else {
-                  setState(() => _saving = false);
-                  context.showSnackBar(ReceiveStrings(context).failed);
-                }
-              },
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      setState(() => _saving = true);
+                      bool ok = false;
+                      try {
+                        ok = await widget.confirmSender!();
+                      } catch (_) {
+                        // Fail closed; do not claim a pairing was persisted.
+                      }
+                      if (!context.mounted) return;
+                      if (ok) {
+                        Navigator.of(context).pop();
+                      } else {
+                        setState(() => _saving = false);
+                        context.showSnackBar(ReceiveStrings(context).failed);
+                      }
+                    },
             ),
           ],
         ],

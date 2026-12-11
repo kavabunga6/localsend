@@ -78,7 +78,9 @@ class _ExpireReceiver extends ReduxAction<NearbyDevicesService, NearbyDevicesSta
 }
 
 bool isReachableReceiver(Device device) {
-  return device.https && device.ip != null && device.fingerprint.isNotEmpty &&
+  return device.https &&
+      device.ip != null &&
+      device.fingerprint.isNotEmpty &&
       device.channels.whereType<HttpChannel>().any((channel) => channel.https && channel.outbound == ChannelOutbound.reachable);
 }
 

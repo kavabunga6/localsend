@@ -231,10 +231,13 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
   }
 
   if (appStart) {
-    ref.notifier(serverProvider).gate.update(
-      ready: true,
-      foreground: receiveForeground(WidgetsBinding.instance.lifecycleState),
-    );
+    ref
+        .notifier(serverProvider)
+        .gate
+        .update(
+          ready: true,
+          foreground: receiveForeground(WidgetsBinding.instance.lifecycleState),
+        );
 
     try {
       ref.redux(nearbyDevicesProvider).dispatchAsync(StartDiscoveryListener()); // ignore: unawaited_futures
