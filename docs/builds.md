@@ -31,7 +31,7 @@ Observed on the r2 desktop previews: Windows detected macOS automatically; the W
 ## GitHub Actions on the fork
 
 - **CI** runs on pushes to `receive-tab` or `main` and on PRs into those branches. It runs Dart formatting and analysis, Flutter tests, the real Rust bridge integration tests, Clippy, and Rust tests. PR jobs only have read access and don't use release keys.
-- **Receive Tab release** runs on a tag such as `receive-v1.19.3` pushed to this fork. It runs CI first, then builds Windows x64 portable ZIP, a macOS universal ZIP (Apple Silicon and Intel), and separate Android ARM64 and x86_64 APKs. It stores SHA-256 files alongside the binaries, then creates a **draft** GitHub Release. It never publishes the draft or submits to WinGet. Tag the intended commit from `receive-tab`, not upstream `main`.
+- **Receive Tab release** runs on a tag such as `receive-v1.19.4` pushed to this fork. It runs CI first, then builds Windows x64 portable ZIP, a macOS universal ZIP (Apple Silicon and Intel), and separate Android ARM64 and x86_64 APKs. It stores SHA-256 files alongside the binaries, then creates a **draft** GitHub Release. It never publishes the draft or submits to WinGet. Tag the intended commit from `receive-tab`, not upstream `main`.
 - Windows is unsigned. macOS is ad-hoc signed, not notarized, and omits the system Share extension and Finder service. The build declares macOS 12 as its minimum; runtime compatibility on 12 has not been tested. Install with the OS protections left enabled. Build artifacts don't verify actual device-to-device transfers.
 - Android is unsigned unless **both** `RECEIVE_ANDROID_KEYSTORE_B64` and `RECEIVE_ANDROID_KEY_PROPERTIES_B64` are set in the fork's Actions secrets. Set the first to the base64-encoded dedicated keystore and the second to the base64-encoded Java properties containing `keyAlias`, `keyPassword`, and `storePassword` (omit `storeFile`, which CI supplies). Use the same key between releases and increment the build number in `app/pubspec.yaml` before each tag. An APK labeled `unsigned` must be signed before installation; it cannot upgrade an existing signed build. Do not copy upstream keys or commit these secrets.
 - To build without creating a release, dispatch **Receive Tab release** from Actions and select the intended branch. GitHub only offers manual dispatch after the workflow is on the default branch. The tag trigger does not need a change to the default branch.
@@ -39,8 +39,8 @@ Observed on the r2 desktop previews: Windows detected macOS automatically; the W
 Example, after reviewing the committed version and tests:
 
 ```sh
-git tag receive-v1.19.3 <reviewed-commit-sha>
-git push origin refs/tags/receive-v1.19.3
+git tag receive-v1.19.4 <reviewed-commit-sha>
+git push origin refs/tags/receive-v1.19.4
 ```
 
 Open the draft under **Releases** after all jobs pass, verify the binaries, then publish it yourself.

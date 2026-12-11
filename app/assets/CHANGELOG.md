@@ -1,12 +1,6 @@
-## 1.19.3 (2026-12-12)
+## 1.19.4 (2026-12-12)
 
-- feat: Receive is visible only while its tab is open; verified devices may be trusted for future transfers.
-- feat: use system names by default, with separate custom names.
-- feat: Finder-inspired desktop navigation, recipient tiles, compact file selection and grouped settings.
-- security: keep interrupted transfers from replacing completed files; preserve upstream v1.19.1 validation fixes.
-
-## 1.19.3 (2026-12-12)
-
+- fix: bootstrap Flutter and provision Android SDK on clean release runners.
 - feat: Receive is visible only while its tab is open; verified devices may be trusted for future transfers.
 - feat: use system names by default, with separate custom names.
 - feat: Finder-inspired desktop navigation, recipient tiles, compact file selection and grouped settings.
