@@ -38,6 +38,7 @@ import 'package:localsend_app/util/native/device_info_helper.dart';
 import 'package:localsend_app/util/native/exit_helper.dart';
 import 'package:localsend_app/util/native/macos_channel.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/native/receive_lifecycle.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
 import 'package:localsend_app/util/notification_strings.dart';
 import 'package:localsend_app/util/ui/dynamic_colors.dart';
@@ -232,7 +233,7 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
   if (appStart) {
     ref.notifier(serverProvider).gate.update(
       ready: true,
-      foreground: WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+      foreground: receiveForeground(WidgetsBinding.instance.lifecycleState),
     );
 
     try {

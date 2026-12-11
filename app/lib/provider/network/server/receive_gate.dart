@@ -1,5 +1,5 @@
-/// A lease represents one uninterrupted visit to Receive in a focused app.
-/// Selecting another tab or losing focus invalidates it *synchronously*, even
+/// A lease represents one uninterrupted visit to Receive in a visible app.
+/// Leaving the tab or hiding the window invalidates it *synchronously*, even
 /// while the native listener is still starting or waiting for the OS to stop.
 class ReceiveGate {
   final Future<void> Function(int lease) start;
@@ -13,21 +13,23 @@ class ReceiveGate {
   bool _selected = false;
   bool _foreground = false;
   bool _windowActive = true;
+  bool _sessionAvailable = true;
   bool _history = false;
   int _lease = 0;
   Future<void> _tail = Future.value();
 
-  bool get allowed => _ready && _selected && _foreground && _windowActive && !_history;
+  bool get allowed => _ready && _selected && _foreground && _windowActive && _sessionAvailable && !_history;
   int get lease => _lease;
   bool owns(int lease) => allowed && _lease == lease;
   Future<void> get settled => _tail;
 
-  void update({bool? ready, bool? selected, bool? foreground, bool? windowActive, bool? history, bool retry = false}) {
+  void update({bool? ready, bool? selected, bool? foreground, bool? windowActive, bool? sessionAvailable, bool? history, bool retry = false}) {
     final wasAllowed = allowed;
     _ready = ready ?? _ready;
     _selected = selected ?? _selected;
     _foreground = foreground ?? _foreground;
     _windowActive = windowActive ?? _windowActive;
+    _sessionAvailable = sessionAvailable ?? _sessionAvailable;
     _history = history ?? _history;
     if (wasAllowed == allowed && !(allowed && retry)) {
       return;
