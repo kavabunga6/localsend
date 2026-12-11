@@ -1,3 +1,17 @@
+## 1.19.3 (2026-12-12)
+
+- feat: Receive is visible only while its tab is open; verified devices may be trusted for future transfers.
+- feat: use system names by default, with separate custom names.
+- feat: Finder-inspired desktop navigation, recipient tiles, compact file selection and grouped settings.
+- security: keep interrupted transfers from replacing completed files; preserve upstream v1.19.1 validation fixes.
+
+## 1.19.3 (2026-12-12)
+
+- feat: Receive is visible only while its tab is open; verified devices may be trusted for future transfers.
+- feat: use system names by default, with separate custom names.
+- feat: Finder-inspired desktop navigation, recipient tiles, compact file selection and grouped settings.
+- security: keep interrupted transfers from replacing completed files; preserve upstream v1.19.1 validation fixes.
+
 ## 1.19.1 (2026-12-11)
 
 - feat: show a banner in the receive tab instead of a popup for what's new after an update (@Tienisto)

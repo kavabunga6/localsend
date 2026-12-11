@@ -49,39 +49,18 @@ class HttpServerService {
 
   /// Answers a pending prepare-upload request.
   /// [acceptedFileIds] is the subset of the offered files to accept; `null` declines the request.
-  Future<void> respondPrepareUpload({required List<String>? acceptedFileIds}) async {
-    await _requireServer().respondPrepareUpload(acceptedFileIds: acceptedFileIds);
+  Future<void> respondPrepareUpload({required String sessionId, required List<String>? acceptedFileIds}) async {
+    await _requireServer().respondPrepareUpload(sessionId: sessionId, acceptedFileIds: acceptedFileIds);
   }
 
-  /// Answers a pending file upload with the target the file should be saved to
-  /// (either a [path] or a [fileDescriptor]).
-  ///
-  /// The returned stream emits the progress (fraction of [fileSize]) while the
-  /// file is being received and closes once the file has been received
-  /// completely (or errors when saving failed).
-  ///
-  /// Timestamps provided in the sender's file metadata are applied to the
-  /// written file by the Rust server.
-  Stream<double> respondFileUpload({
-    required String sessionId,
-    required String fileId,
-    required String? path,
-    required int? fileDescriptor,
-    required int fileSize,
-  }) {
-    return _requireServer().respondFileUpload(
-      sessionId: sessionId,
-      fileId: fileId,
-      path: path,
-      fileDescriptor: fileDescriptor,
-      fileSize: BigInt.from(fileSize),
-    );
-  }
+  /// Capture this before awaiting SAF, so even a late descriptor is delivered
+  /// to its owning native instance for disposal (never to a replacement).
+  RsHttpServer get uploadServer => _requireServer();
 
   /// Fails a pending file upload, e.g. because no save target could be
   /// prepared. The upload request fails with an error response and the file is
   /// marked as failed; the session itself continues.
-  /// Does nothing if the upload was already answered via [respondFileUpload].
+  /// Does nothing if the upload was already answered via [RsHttpServer.respondFileUpload].
   Future<void> failFileUpload({required String sessionId, required String fileId}) async {
     await _requireServer().failFileUpload(sessionId: sessionId, fileId: fileId);
   }

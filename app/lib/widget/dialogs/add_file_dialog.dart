@@ -18,6 +18,7 @@ class AddFileDialog extends StatelessWidget {
       await showDialog(
         context: context,
         builder: (_) => AlertDialog(
+          scrollable: true,
           title: Text(t.dialogs.addFile.title),
           content: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 300),
@@ -43,10 +44,12 @@ class AddFileDialog extends StatelessWidget {
       );
     } else {
       await context.pushBottomSheet(
-        () => CustomBottomSheet(
-          title: t.dialogs.addFile.title,
-          description: t.dialogs.addFile.content,
-          child: AddFileDialog(options: options),
+        () => SingleChildScrollView(
+          child: CustomBottomSheet(
+            title: t.dialogs.addFile.title,
+            description: t.dialogs.addFile.content,
+            child: AddFileDialog(options: options),
+          ),
         ),
       );
     }

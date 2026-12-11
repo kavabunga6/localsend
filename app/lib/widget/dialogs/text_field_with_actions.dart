@@ -46,6 +46,7 @@ class _TextFieldWithActionsState extends State<TextFieldWithActions> {
           builder: (dialogContext) {
             return AlertDialog(
               title: Text(widget.name),
+              scrollable: true,
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [

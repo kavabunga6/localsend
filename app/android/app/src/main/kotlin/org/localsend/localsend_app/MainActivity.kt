@@ -9,10 +9,12 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.util.Log
 import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -38,6 +40,44 @@ private const val API_LEVEL_ANDROID_17 = 37
 class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+
+    // A silent sender relies on multicast announcements, which Wi-Fi chipsets
+    // may filter. This does not open a transfer server or advertise the phone.
+    private var discoveryLock: WifiManager.MulticastLock? = null
+    private var inForeground = false
+
+    override fun onResume() {
+        super.onResume()
+        inForeground = true
+        enableDiscoveryIfAllowed()
+    }
+
+    override fun onPause() {
+        inForeground = false
+        val lock = discoveryLock
+        discoveryLock = null
+        try {
+            if (lock != null && lock.isHeld) lock.release()
+        } catch (e: RuntimeException) {
+            Log.w("LocalSendReceive", "Unable to release Wi-Fi multicast lock", e)
+        } finally {
+            super.onPause()
+        }
+    }
+
+    private fun enableDiscoveryIfAllowed() {
+        if (!inForeground || !hasLocalNetworkPermission() || discoveryLock != null) return
+        val wifi = applicationContext.getSystemService(WifiManager::class.java) ?: return
+        try {
+            discoveryLock = wifi.createMulticastLock("LocalSendReceive:discovery").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: RuntimeException) {
+            // Some devices or enterprise policies restrict multicast.
+            Log.w("LocalSendReceive", "Wi-Fi multicast lock unavailable", e)
+        }
+    }
 
     /// share_handler drops share intents arriving via onNewIntent while the Dart side
     /// is not subscribed to its media stream yet, which happens when this singleTask
@@ -156,6 +196,7 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_CODE_LOCAL_NETWORK) {
+            enableDiscoveryIfAllowed()
             pendingPermissionResult?.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
             pendingPermissionResult = null
         }

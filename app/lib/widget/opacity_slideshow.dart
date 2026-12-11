@@ -50,7 +50,7 @@ class _OpacitySlideshowState extends State<OpacitySlideshow> {
   }
 
   void _startTimer() {
-    if (widget.children.length <= 1) {
+    if (!widget.running || widget.children.length <= 1) {
       return;
     }
 

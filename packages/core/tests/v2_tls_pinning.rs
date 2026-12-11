@@ -39,6 +39,8 @@ fn generate_identity() -> Identity {
 }
 
 struct TestServer {
+    #[cfg(feature = "discovery")]
+    handle: localsend::http::server::ServerHandle,
     port: u16,
     /// Requests that reached the application layer.
     prepare_uploads: Arc<Mutex<Vec<String>>>,
@@ -59,6 +61,10 @@ async fn start_tls_server(identity: &Identity) -> TestServer {
 /// Starts a test server over TLS, optionally with the web pages enabled
 /// (which makes the client certificate optional).
 async fn start_tls_server_with_web(identity: &Identity, web: WebConfig) -> TestServer {
+    start_tls_server_on_port(identity, web, 0).await
+}
+
+async fn start_tls_server_on_port(identity: &Identity, web: WebConfig, port: u16) -> TestServer {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let prepare_uploads: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let sender_fingerprints: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
@@ -122,7 +128,7 @@ async fn start_tls_server_with_web(identity: &Identity, web: WebConfig) -> TestS
 
     // Port 0 lets the OS pick a free port, avoiding collisions between tests.
     let handle = start_with_port(
-        0,
+        port,
         Some(TlsConfig {
             cert: identity.cert.clone(),
             private_key: identity.private_key.clone(),
@@ -148,6 +154,8 @@ async fn start_tls_server_with_web(identity: &Identity, web: WebConfig) -> TestS
 
     TestServer {
         port: handle.port(),
+        #[cfg(feature = "discovery")]
+        handle,
         prepare_uploads,
         sender_fingerprints,
         registers,
@@ -505,7 +513,10 @@ async fn test_client_without_cert_cannot_claim_fingerprint() {
     })
     .await
     .expect("the authenticated register should arrive");
-    assert_eq!(*server.registers.lock().await, vec![peer.fingerprint.clone()]);
+    assert_eq!(
+        *server.registers.lock().await,
+        vec![peer.fingerprint.clone()]
+    );
 
     // A prepare-upload still reaches the application (browsers upload this
     // way), but as an anonymous sender, not as the claimed favorite.
@@ -566,4 +577,175 @@ async fn test_prepare_upload_rejected_when_claim_disagrees_with_cert() {
         )
         .await
         .expect("a lowercase claim of the own fingerprint should be accepted");
+}
+
+#[cfg(feature = "discovery")]
+#[tokio::test]
+async fn receive_window_silent_lookup_transfer_and_stale_peer() {
+    use localsend::discovery::{start_receive_scoped, DeviceIdentity, DiscoveryConfig};
+    use localsend::multicast::MulticastDevice;
+    use localsend::util::interface::InterfaceFilter;
+    use std::{sync::atomic::AtomicU16, time::Duration};
+
+    let target = generate_identity();
+    let sender = generate_identity();
+    let server = start_tls_server(&target).await;
+    let (end, rx) = oneshot::channel();
+    let finder = start_receive_scoped(
+        DiscoveryConfig {
+            group: "224.0.0.169".parse().unwrap(),
+            group_v6: None,
+            port: 53317,
+            device: MulticastDevice {
+                alias: "not advertised".into(),
+                version: "2.2".into(),
+                device_model: None,
+                device_type: None,
+                fingerprint: sender.fingerprint.clone(),
+                port: 53317,
+                protocol: ProtocolType::Https,
+                download: false,
+            },
+            interface_filter: InterfaceFilter {
+                whitelist: Some(vec![]),
+                blacklist: None,
+            },
+            identity: DeviceIdentity {
+                cert_pem: sender.cert.clone(),
+                private_key_pem: sender.private_key.clone(),
+            },
+            timeout: Duration::from_secs(2),
+            event_tx: None,
+        },
+        rx,
+        Arc::new(AtomicU16::new(0)),
+    )
+    .await
+    .unwrap();
+    assert!(finder.multicast_error().is_some());
+    let host = "127.0.0.1";
+    assert!(finder
+        .discover(host, server.port, ProtocolType::Http)
+        .await
+        .unwrap()
+        .is_none());
+    let found = finder
+        .discover(host, server.port, ProtocolType::Https)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.device.fingerprint, target.fingerprint);
+    assert_eq!(found.device.alias, "Test Server");
+    let tx = client(&sender, Some(&found.device.fingerprint));
+    let bytes = b"Local-only test data".repeat(8192);
+    let req = prepare_upload_request(&sender, &[file_dto("fixture", bytes.len() as u64)]);
+    let session = tx
+        .prepare_upload(
+            ProtocolType::Https,
+            host,
+            server.port,
+            None,
+            req.clone(),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .response
+        .unwrap();
+    let (status, n) = upload_bytes(
+        &tx,
+        server.port,
+        &session.session_id,
+        "fixture",
+        &session.files["fixture"],
+        &bytes,
+    )
+    .await;
+    status.unwrap();
+    assert_eq!(n, bytes.len() as u64);
+    assert_eq!(server.received.lock().await[0].1, bytes);
+    assert_eq!(
+        server.sender_fingerprints.lock().await[0],
+        Some(sender.fingerprint.clone())
+    );
+    assert!(
+        server.registers.lock().await.is_empty(),
+        "no reverse invitation"
+    );
+    server._stop_tx.send(()).unwrap();
+    server.handle.wait_stopped().await;
+    assert!(tx
+        .prepare_upload(
+            ProtocolType::Https,
+            host,
+            server.port,
+            None,
+            req,
+            None,
+            CancellationToken::new()
+        )
+        .await
+        .is_err());
+    assert!(finder
+        .discover(host, server.port, ProtocolType::Https)
+        .await
+        .is_err());
+    end.send(()).ok();
+    finder.wait_stopped().await;
+}
+
+#[cfg(feature = "discovery")]
+#[tokio::test]
+async fn receive_window_rejects_wrong_pinned_lookup() {
+    let server_id = generate_identity();
+    let server = start_tls_server(&server_id).await;
+    let another = generate_identity();
+    let lookup = client(&another, Some(&another.fingerprint));
+    assert!(lookup.lookup_https("127.0.0.1", server.port).await.is_err());
+    assert!(server.registers.lock().await.is_empty());
+    server._stop_tx.send(()).unwrap();
+    server.handle.wait_stopped().await;
+}
+
+/// Simulate a sender that kept the exact old endpoint, certificate and
+/// a valid grant from the previous receive tab. Even an immediate reopen
+/// on the very same port must not resurrect that grant.
+#[cfg(feature = "discovery")]
+#[tokio::test]
+async fn receive_window_grant_dies_on_close_and_reopen() {
+    let own = generate_identity();
+    let sender = generate_identity();
+    let rx = start_tls_server(&own).await;
+    let port = rx.port;
+    let tx = client(&sender, Some(&own.fingerprint));
+    let bytes = b"old window";
+    let offer = prepare_upload_request(&sender, &[file_dto("old", bytes.len() as u64)]);
+    let session = tx
+        .prepare_upload(
+            ProtocolType::Https,
+            "127.0.0.1",
+            port,
+            None,
+            offer,
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .response
+        .unwrap();
+    let token = &session.files["old"];
+    rx._stop_tx.send(()).unwrap();
+    rx.handle.wait_stopped().await;
+    let (closed, _) = upload_bytes(&tx, port, &session.session_id, "old", token, bytes).await;
+    assert!(closed.is_err());
+    assert!(rx.received.lock().await.is_empty());
+    let reopened = start_tls_server_on_port(&own, WebConfig::default(), port).await;
+    tx.lookup_https("127.0.0.1", port).await.unwrap();
+    let (stale, _) = upload_bytes(&tx, port, &session.session_id, "old", token, bytes).await;
+    assert!(matches!(stale, Err(ClientError::StatusCode(_))));
+    assert!(reopened.received.lock().await.is_empty());
+    reopened._stop_tx.send(()).unwrap();
+    reopened.handle.wait_stopped().await;
 }

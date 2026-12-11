@@ -15,7 +15,7 @@ use crate::util::interface::InterfaceFilter;
 use futures_util::StreamExt;
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use store::{Announcement, DeviceStore, Observation};
@@ -137,6 +137,11 @@ struct DiscoveryState {
     /// [`DiscoveryHandle::set_answer_announcements`].
     answering: AtomicBool,
 
+    /// None preserves ordinary LocalSend behavior for the CLI. In the mobile /
+    /// desktop fork, a nonzero port means the matching HTTPS listener is bound.
+    /// The UI permission and this port must BOTH be present to advertise.
+    receive_port: Option<Arc<AtomicU16>>,
+
     /// The interface addresses a subnet scan is currently running for.
     scanning: std::sync::Mutex<HashSet<Ipv4Addr>>,
 
@@ -150,6 +155,15 @@ struct DiscoveryState {
 }
 
 impl DiscoveryState {
+    fn may_advertise(&self) -> bool {
+        self.receive_port.as_ref().is_some_and(|port| {
+            self.answering.load(Ordering::Acquire)
+                && self.device.port != 0
+                && port.load(Ordering::Acquire) == self.device.port
+                && self.device.protocol == ProtocolType::Https
+        })
+    }
+
     fn register_dto(&self) -> RegisterDtoV2 {
         RegisterDtoV2 {
             alias: self.device.alias.clone(),
@@ -185,9 +199,16 @@ impl DiscoveryState {
         port: u16,
         protocol: ProtocolType,
     ) -> Result<Option<StatefulDevice>, ClientError> {
-        let response = client
-            .register(protocol, host, port, self.register_dto())
-            .await?;
+        let response = if self.receive_port.is_some() {
+            if protocol != ProtocolType::Https {
+                return Ok(None);
+            }
+            client.lookup_https(host, port).await?
+        } else {
+            client
+                .register(protocol, host, port, self.register_dto())
+                .await?
+        };
 
         // In HTTPS mode the certificate is the peer's identity; the
         // fingerprint claimed in the body only counts without encryption.
@@ -271,7 +292,13 @@ impl DiscoveryHandle {
     /// multicast is unavailable.
     pub async fn announce(&self) {
         if let Ok(multicast) = &self.multicast {
-            multicast.announce().await;
+            if self.state.receive_port.is_some() {
+                if self.state.may_advertise() {
+                    multicast.pulse(|| self.state.may_advertise()).await;
+                }
+            } else {
+                multicast.announce().await;
+            }
         }
     }
 
@@ -354,6 +381,11 @@ impl DiscoveryHandle {
         protocol: ProtocolType,
         grace: Duration,
     ) -> Result<(), ClientError> {
+        if self.state.receive_port.is_some() {
+            self.discover_known_http_channels(known_channels).await?;
+            self.announce().await;
+            return Ok(());
+        }
         let confirmations = self.state.confirmations.load(Ordering::Relaxed);
         let escalate = async {
             self.discover_known_http_channels(known_channels).await?;
@@ -386,6 +418,10 @@ impl DiscoveryHandle {
         port: u16,
         protocol: ProtocolType,
     ) -> Result<Vec<StatefulDevice>, ClientError> {
+        // The fork never probes a whole subnet; use active receivers or an explicit address.
+        if self.state.receive_port.is_some() {
+            return Ok(Vec::new());
+        }
         if !self.state.scanning.lock().unwrap().insert(interface_ip) {
             return Ok(Vec::new());
         }
@@ -426,7 +462,7 @@ impl DiscoveryHandle {
     /// An application whose server is not running turns this off: the answer
     /// would advertise an HTTP port that nobody listens on.
     pub fn set_answer_announcements(&self, answer: bool) {
-        self.state.answering.store(answer, Ordering::Relaxed);
+        self.state.answering.store(answer, Ordering::Release);
     }
 
     /// Puts a device that reached this device's HTTP server into the store,
@@ -446,6 +482,11 @@ impl DiscoveryHandle {
     /// A channel that was dialed before is not dialed again, so two devices
     /// running this do not keep answering each other.
     pub async fn observe_inbound(&self, device: DiscoveredDevice) -> bool {
+        // Only independently reachable, certificate-checked receivers belong
+        // in our send picker. An upload is not an invitation to send back.
+        if self.state.receive_port.is_some() {
+            return false;
+        }
         let (is_new, merged) = self
             .state
             .observed(device.clone(), Observation::ReachedUs, None);
@@ -551,6 +592,35 @@ impl Drop for ScanGuard<'_> {
 /// the port is already bound by another process or because there is no network
 /// at all, discovery runs without multicast.
 pub async fn start(config: DiscoveryConfig, stop_rx: oneshot::Receiver<()>) -> DiscoveryHandle {
+    start_inner(config, stop_rx, None).await
+}
+
+/// Receive-tab-only mode. Start quiet even when the UDP listener begins before
+/// the first Dart state update. Probes carry a fresh mTLS identity for this
+/// discovery lifetime, not the long-lived certificate used for file transfers.
+pub async fn start_receive_scoped(
+    mut config: DiscoveryConfig,
+    stop_rx: oneshot::Receiver<()>,
+    port: Arc<AtomicU16>,
+) -> anyhow::Result<DiscoveryHandle> {
+    anyhow::ensure!(
+        config.device.protocol == ProtocolType::Https,
+        "Receive mode requires HTTPS"
+    );
+    let key = rcgen::KeyPair::generate()?;
+    let cert = rcgen::CertificateParams::default().self_signed(&key)?;
+    config.identity = DeviceIdentity {
+        cert_pem: cert.pem(),
+        private_key_pem: key.serialize_pem(),
+    };
+    Ok(start_inner(config, stop_rx, Some(port)).await)
+}
+
+async fn start_inner(
+    config: DiscoveryConfig,
+    stop_rx: oneshot::Receiver<()>,
+    receive_port: Option<Arc<AtomicU16>>,
+) -> DiscoveryHandle {
     let (multicast_tx, mut multicast_rx) = mpsc::channel(MULTICAST_CHANNEL_SIZE);
 
     // On failure `multicast_tx` is dropped, which ends the answering task.
@@ -573,7 +643,8 @@ pub async fn start(config: DiscoveryConfig, stop_rx: oneshot::Receiver<()>) -> D
         timeout: config.timeout,
         store: DeviceStore::new(),
         event_tx: config.event_tx,
-        answering: AtomicBool::new(true),
+        answering: AtomicBool::new(receive_port.is_none()),
+        receive_port,
         scanning: std::sync::Mutex::new(HashSet::new()),
         dialing_back: std::sync::Mutex::new(HashSet::new()),
         confirmations: AtomicU64::new(0),
@@ -591,7 +662,11 @@ pub async fn start(config: DiscoveryConfig, stop_rx: oneshot::Receiver<()>) -> D
                         scope_id,
                         message,
                     } => {
-                        if !state.answering.load(Ordering::Relaxed) {
+                        if state.receive_port.is_some() {
+                            if message.protocol != ProtocolType::Https {
+                                continue;
+                            }
+                        } else if !state.answering.load(Ordering::Acquire) {
                             continue;
                         }
 
@@ -704,9 +779,16 @@ async fn dial(
         }
     };
 
-    let result = client
-        .register(protocol, &host, port, state.register_dto())
-        .await;
+    let result = if state.receive_port.is_some() {
+        if protocol != ProtocolType::Https {
+            return;
+        }
+        client.lookup_https(&host, port).await
+    } else {
+        client
+            .register(protocol, &host, port, state.register_dto())
+            .await
+    };
 
     match result {
         Ok(response) => {
@@ -762,5 +844,182 @@ fn confirmed_device(
             protocol,
         }),
         download: response.download,
+    }
+}
+
+#[cfg(test)]
+mod receive_window_tests {
+    use super::*;
+    use tokio::{net::UdpSocket, time::timeout};
+
+    #[tokio::test]
+    async fn receive_window_only_pulses_when_both_gates_are_open() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let device = MulticastDevice {
+            alias: "isolated receiver".into(),
+            version: "2.2".into(),
+            device_model: None,
+            device_type: None,
+            fingerprint: "local-test".into(),
+            port: 54321,
+            protocol: ProtocolType::Https,
+            download: false,
+        };
+        let config = DiscoveryConfig {
+            group: Ipv4Addr::new(224, 0, 0, 169),
+            group_v6: None,
+            port: 54321,
+            device: device.clone(),
+            interface_filter: InterfaceFilter {
+                whitelist: Some(vec![]),
+                blacklist: None,
+            },
+            identity: DeviceIdentity {
+                cert_pem: String::new(),
+                private_key_pem: String::new(),
+            },
+            timeout: Duration::from_secs(2),
+            event_tx: None,
+        };
+        let (_tx, rx) = oneshot::channel();
+        let port = Arc::new(AtomicU16::new(54321));
+        let mut handle = start_receive_scoped(config, rx, port.clone())
+            .await
+            .unwrap();
+        assert!(handle.multicast_error().is_some()); // only use our private loopback socket
+        handle.multicast =
+            Ok(MulticastHandle::local_test_sender(device, socket.local_addr().unwrap()).await);
+        let mut buf = [0; 2048];
+        handle.announce().await; // startup, no UI permission
+        handle.set_answer_announcements(true);
+        port.store(0, Ordering::Release);
+        handle.announce().await; // pending bind
+        port.store(54320, Ordering::Release);
+        handle.announce().await; // stale settings
+        assert!(timeout(Duration::from_millis(100), socket.recv(&mut buf))
+            .await
+            .is_err());
+        port.store(54321, Ordering::Release);
+        handle.announce().await;
+        let n = timeout(Duration::from_secs(1), socket.recv(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        let actual: MulticastMessageV2 = serde_json::from_slice(&buf[..n]).unwrap();
+        assert_eq!(actual.alias, "isolated receiver");
+        assert_eq!(actual.protocol, ProtocolType::Https);
+        handle.set_answer_announcements(false);
+        handle.announce().await;
+        handle.set_answer_announcements(true);
+        port.store(0, Ordering::Release);
+        handle.announce().await; // stop wins even over a stale UI true
+        assert!(timeout(Duration::from_millis(200), socket.recv(&mut buf))
+            .await
+            .is_err());
+    }
+}
+
+#[cfg(test)]
+mod receive_window_heartbeat {
+    use super::*;
+    use crate::http::server::web::WebConfig;
+    use crate::http::server::{start_with_port, ServerConfigV2, TlsConfig};
+    use crate::http::state::ClientInfo;
+
+    /// A hidden sender still receives identical repeated heartbeat events.
+    /// Drive the same handler that processes decoded UDP datagrams, using
+    /// an isolated loopback HTTPS peer instead of a real multicast network.
+    #[tokio::test]
+    async fn receive_window_hidden_sender_hears_two_heartbeats_without_registering() {
+        let cert = crate::crypto::cert::generate_self_signed().unwrap();
+        let fingerprint = cert.fingerprint.clone();
+        let (http_tx, mut http_events) = mpsc::channel(16);
+        let (stop, closed) = oneshot::channel();
+        let server = start_with_port(
+            0,
+            Some(TlsConfig {
+                cert: cert.certificate_pem,
+                private_key: cert.private_key_pem,
+            }),
+            ClientInfo {
+                alias: "actual peer".into(),
+                version: "2.2".into(),
+                device_model: None,
+                device_type: None,
+                token: fingerprint.clone(),
+            },
+            None,
+            Some(ServerConfigV2 {
+                pin: None,
+                verify_checksums: true,
+                event_tx: http_tx,
+            }),
+            WebConfig::default(),
+            closed,
+        )
+        .await
+        .unwrap();
+        let (tx, mut events) = mpsc::channel(8);
+        let (end, rx) = oneshot::channel();
+        let finder = start_receive_scoped(
+            DiscoveryConfig {
+                group: "224.0.0.169".parse().unwrap(),
+                group_v6: None,
+                port: 53317,
+                device: MulticastDevice {
+                    alias: "not advertised".into(),
+                    version: "2.2".into(),
+                    device_model: None,
+                    device_type: None,
+                    fingerprint: "local".into(),
+                    port: 53317,
+                    protocol: ProtocolType::Https,
+                    download: false,
+                },
+                interface_filter: InterfaceFilter {
+                    whitelist: Some(vec![]),
+                    blacklist: None,
+                },
+                identity: DeviceIdentity {
+                    cert_pem: String::new(),
+                    private_key_pem: String::new(),
+                },
+                timeout: Duration::from_secs(2),
+                event_tx: Some(tx),
+            },
+            rx,
+            Arc::new(AtomicU16::new(0)),
+        )
+        .await
+        .unwrap();
+        assert!(finder.multicast_error().is_some());
+        assert!(!finder.state.may_advertise());
+        for pulse in 0..2 {
+            let frame: MulticastMessageV2 = serde_json::from_value(serde_json::json!({
+                "alias":"claimed", "version":"2.2", "fingerprint":fingerprint.clone(),
+                "port":server.port(), "protocol":"https", "download":false, "announce":true
+            }))
+            .unwrap();
+            answer_announcement(
+                finder.state.clone(),
+                "127.0.0.1".parse().unwrap(),
+                None,
+                frame,
+            )
+            .await;
+            let event = events.try_recv().unwrap();
+            let device = match (pulse, event) {
+                (0, DiscoveryEvent::Discovered { device })
+                | (1, DiscoveryEvent::Updated { device }) => device,
+                (_, unexpected) => panic!("missing confirmation: {unexpected:?}"),
+            };
+            assert_eq!(device.alias, "actual peer");
+            assert_eq!(device.fingerprint, fingerprint);
+        }
+        assert!(http_events.try_recv().is_err());
+        stop.send(()).unwrap();
+        server.wait_stopped().await;
+        end.send(()).ok();
+        finder.wait_stopped().await;
     }
 }

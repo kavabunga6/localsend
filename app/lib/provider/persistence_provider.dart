@@ -10,10 +10,12 @@ import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/model/persistence/quick_save_mode.dart';
 import 'package:localsend_app/model/persistence/receive_history_entry.dart';
 import 'package:localsend_app/model/send_mode.dart';
+import 'package:localsend_app/provider/network/server/receive_trust.dart';
 import 'package:localsend_app/provider/window_dimensions_provider.dart';
-import 'package:localsend_app/util/alias_generator.dart';
+import 'package:localsend_app/util/device_alias.dart';
 import 'package:localsend_app/util/native/autostart_helper.dart';
 import 'package:localsend_app/util/native/context_menu_helper.dart';
+import 'package:localsend_app/util/native/device_info_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/security_helper.dart';
 import 'package:localsend_app/util/shared_preferences/shared_preferences_file.dart';
@@ -57,6 +59,7 @@ const _receiveHistory = 'ls_receive_history';
 
 // Favorites
 const _favorites = 'ls_favorites';
+const _verifiedSenders = 'receive_verified_mtls_v1';
 
 // App Window Offset and Size info
 const _windowOffsetX = 'ls_window_offset_x';
@@ -106,7 +109,9 @@ class PersistenceService {
   final SharedPreferences _prefs;
   final bool isFirstAppStart;
 
-  PersistenceService._(this._prefs, this.isFirstAppStart);
+  final String? _systemDeviceName;
+
+  PersistenceService._(this._prefs, this.isFirstAppStart, this._systemDeviceName);
 
   static Future<PersistenceService> initialize({
     required bool supportsDynamicColors,
@@ -157,7 +162,7 @@ class PersistenceService {
       }
     }
 
-    // Locale configuration upon persistence initialisation to prevent unlocalised Alias generation
+    // Initialize locale from the stored preference or the OS.
     final persistedLocale = prefs.getString(_localeKey);
     if (persistedLocale == null) {
       await LocaleSettings.useDeviceLocale();
@@ -167,10 +172,6 @@ class PersistenceService {
 
     if (prefs.getString(_showToken) == null) {
       await prefs.setString(_showToken, const Uuid().v4());
-    }
-
-    if (prefs.getString(_aliasKey) == null) {
-      await prefs.setString(_aliasKey, generateRandomAlias());
     }
 
     if (prefs.getString(_securityContext) == null) {
@@ -206,7 +207,7 @@ class PersistenceService {
       await prefs.remove(launchMinimizedLegacyKey);
     }
 
-    return PersistenceService._(prefs, isFirstAppStart);
+    return PersistenceService._(prefs, isFirstAppStart, await getDeviceName());
   }
 
   static Future<void> _initColorSetting(SharedPreferences prefs, bool supportsDynamicColors) async {
@@ -265,6 +266,19 @@ class PersistenceService {
     await _prefs.setStringList(_receiveHistory, historyRaw);
   }
 
+  // Do not migrate legacy favorites or blanket quick-save into this trust list.
+  // Changing the local identity also invalidates the previously compared pairs.
+  late final _trust = ReceiveTrust(
+    currentKey: () => '${_verifiedSenders}_${getSecurityContext().certificateHash}',
+    read: _prefs.getStringList,
+    write: _prefs.setStringList,
+    remove: _prefs.remove,
+  );
+
+  List<String> get verifiedSenders => _trust.peers;
+  Future<bool> verifySender(String fingerprint) => _trust.verify(fingerprint);
+  Future<bool> clearVerifiedSenders() => _trust.clear();
+
   List<FavoriteDevice> getFavorites() {
     final favoritesRaw = _prefs.getStringList(_favorites) ?? [];
     return favoritesRaw.map((entry) => FavoriteDevice.fromJson(jsonDecode(entry))).toList();
@@ -279,12 +293,27 @@ class PersistenceService {
     return _prefs.getString(_showToken)!;
   }
 
-  String getAlias() {
-    return _prefs.getString(_aliasKey) ?? generateRandomAlias();
-  }
+  String getSystemAlias() => resolveDeviceAlias(
+    systemName: _systemDeviceName,
+    platformName: switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'Android',
+      TargetPlatform.iOS => 'iOS',
+      TargetPlatform.macOS => 'Mac',
+      TargetPlatform.windows => 'Windows',
+      TargetPlatform.linux => 'Linux',
+      TargetPlatform.fuchsia => 'Fuchsia',
+    },
+  );
 
-  Future<void> setAlias(String alias) async {
-    await _prefs.setString(_aliasKey, alias);
+  String getAlias() => normalizeDeviceAlias(_prefs.getString(_aliasKey)) ?? getSystemAlias();
+
+  Future<void> setAlias(String? alias) async {
+    final cleaned = normalizeDeviceAlias(alias);
+    if (cleaned == null) {
+      await _prefs.remove(_aliasKey);
+    } else {
+      await _prefs.setString(_aliasKey, cleaned);
+    }
   }
 
   ThemeMode getTheme() {

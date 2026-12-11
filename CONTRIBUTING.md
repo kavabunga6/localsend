@@ -1,4 +1,8 @@
-# Contributing to LocalSend
+# Contributing to this fork
+
+Report fork-specific defects here; include the OS, client version and safe reproduction steps using test files. Validate with the [local checks and packaged-build checklist](docs/builds.md). Never submit credentials, signing material, private logs, or personal documents. The upstream policy below applies to contributions submitted to LocalSend itself.
+
+## Contributing to upstream LocalSend
 
 LocalSend is an open-source project, and we welcome contributions from anyone who is interested in helping improve the app. Whether you're a developer, a translator, or a documentation writer, there are many ways to get involved.
 

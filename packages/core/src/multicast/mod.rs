@@ -182,7 +182,7 @@ struct AnnouncedMessage {
 impl MulticastState {
     /// Sends one announcement on every interface. Failing interfaces are
     /// skipped: discovery on the remaining ones must keep working.
-    async fn send(&self) {
+    async fn send(&self, allowed: impl Fn() -> bool) {
         let message = AnnouncedMessage {
             message: self.device.to_message(),
             announce: true,
@@ -197,6 +197,9 @@ impl MulticastState {
 
         let sockets = self.sockets.read().await.clone();
         for SendSocket { target, socket } in sockets {
+            if !allowed() {
+                return;
+            }
             if let Err(err) = socket.send_to(&payload, target).await {
                 tracing::warn!("Could not send multicast message to {target}: {err:#}");
             }
@@ -216,6 +219,28 @@ pub struct MulticastHandle {
 }
 
 impl MulticastHandle {
+    #[cfg(all(feature = "discovery", test))]
+    pub(crate) async fn local_test_sender(device: MulticastDevice, target: SocketAddr) -> Self {
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        Self {
+            state: Arc::new(MulticastState {
+                device,
+                sockets: RwLock::new(vec![SendSocket { target, socket }]),
+            }),
+            cancel: CancellationToken::new(),
+            task: Mutex::new(None),
+        }
+    }
+
+    /// One pulse for a foreground receiver. Unlike a burst, this never leaves
+    /// delayed announcements queued when the user changes tabs.
+    #[cfg(feature = "discovery")]
+    pub(crate) async fn pulse(&self, allowed: impl Fn() -> bool) {
+        self.state
+            .send(|| !self.cancel.is_cancelled() && allowed())
+            .await;
+    }
+
     /// Announces this device to the network, which makes every other LocalSend
     /// device on it register with this device over HTTP.
     ///
@@ -229,7 +254,7 @@ impl MulticastHandle {
             }
 
             tracing::debug!("Announcing via UDP multicast");
-            self.state.send().await;
+            self.state.send(|| !self.cancel.is_cancelled()).await;
         }
     }
 

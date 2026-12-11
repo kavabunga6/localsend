@@ -8,7 +8,7 @@ use localsend::http::server::internal::{InternalConfig, InternalEvent};
 pub use localsend::http::server::v2::SessionEndReasonV2;
 use localsend::http::server::v2::{PrepareUploadDecisionV2, ServerEventV2};
 use localsend::http::server::web::{
-    WebConfig, WebMode as CoreWebMode, WebDownloadConfig, WebDownloadEvent,
+    WebConfig, WebDownloadConfig, WebDownloadEvent, WebMode as CoreWebMode,
 };
 pub use localsend::http::server::web::{WebI18n, WebPages};
 use localsend::http::state::ClientInfo;
@@ -16,7 +16,13 @@ use localsend::model::discovery::DeviceType;
 use localsend::model::discovery::ProtocolType;
 use localsend::model::transfer::{FileContent, FileDto};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, LazyLock};
+
+/// Zero until a receive-only HTTPS server is actually bound. An old instance
+/// cannot silence its replacement: only the owner of the stop token clears it.
+pub(super) static RECEIVE_PORT: LazyLock<Arc<AtomicU16>> =
+    LazyLock::new(|| Arc::new(AtomicU16::new(0)));
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 /// Events emitted by the HTTP server that must be handled by the application.
@@ -135,6 +141,7 @@ impl ServerInstance {
     /// can be bound again. Does nothing when already stopped.
     async fn stop(&self) {
         if let Some(stop_tx) = self.stop_tx.lock().await.take() {
+            RECEIVE_PORT.store(0, Ordering::Release);
             let _ = stop_tx.send(());
             self.handle.wait_stopped().await;
         }
@@ -221,6 +228,11 @@ pub async fn start_server(
         previous.stop().await;
     }
 
+    anyhow::ensure!(tls.is_some(), "Unencrypted receiving is disabled");
+    anyhow::ensure!(
+        matches!(&web.mode, WebMode::Disabled),
+        "Web sharing is disabled"
+    );
     let (event_tx, event_rx) = mpsc::channel::<ServerEventV2>(16);
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
 
@@ -276,6 +288,7 @@ pub async fn start_server(
     )
     .await?;
 
+    RECEIVE_PORT.store(handle.port(), Ordering::Release);
     let instance = Arc::new(ServerInstance {
         handle,
         stop_tx: Mutex::new(Some(stop_tx)),
@@ -488,11 +501,18 @@ impl RsHttpServer {
     /// Passing `None` declines the request.
     pub async fn respond_prepare_upload(
         &self,
+        session_id: String,
         accepted_file_ids: Option<Vec<String>>,
     ) -> anyhow::Result<()> {
-        let Some((_, decision_tx)) = self.pending_decision.lock().await.take() else {
-            return Err(anyhow::anyhow!("No pending prepare-upload request"));
-        };
+        // A decision may have crossed a disconnect and a new request while
+        // travelling through the UI and server isolates. Check the ID under
+        // the lock and leave the newer pending request untouched.
+        let (_, decision_tx) = self
+            .pending_decision
+            .lock()
+            .await
+            .take_if(|(sid, _)| sid == &session_id)
+            .ok_or_else(|| anyhow::anyhow!("Prepare-upload request already ended"))?;
 
         let decision = match accepted_file_ids {
             Some(ids) => PrepareUploadDecisionV2::Accept(ids.into_iter().collect()),
@@ -528,15 +548,6 @@ impl RsHttpServer {
         file_size: u64,
     ) {
         let result = async {
-            let Some(target_tx) = self
-                .pending_uploads
-                .lock()
-                .await
-                .remove(&(session_id, file_id))
-            else {
-                return Err(anyhow::anyhow!("No pending file upload for this file"));
-            };
-
             let (progress_tx, mut progress_rx) = mpsc::channel::<u64>(16);
             let progress_sink = sink.clone();
             tokio::spawn(async move {
@@ -563,6 +574,15 @@ impl RsHttpServer {
 
             let (result_tx, result_rx) = oneshot::channel::<Result<(), String>>();
             let target = resolve_upload_target(path, file_descriptor, result_tx, progress_tx)?;
+
+            let Some(target_tx) = self
+                .pending_uploads
+                .lock()
+                .await
+                .remove(&(session_id, file_id))
+            else {
+                return Err(anyhow::anyhow!("No pending file upload for this file"));
+            };
 
             target_tx
                 .send(target)
@@ -717,8 +737,14 @@ fn resolve_upload_target(
         (None, Some(file_descriptor)) => {
             #[cfg(target_os = "android")]
             {
+                use std::os::fd::{FromRawFd, OwnedFd};
+                anyhow::ensure!(file_descriptor >= 0, "Invalid upload descriptor");
+                // SAFETY: Android transfers ownership using detachFd. Adopt
+                // immediately, before any await or pending-request lookup;
+                // stale requests and dropped responders then close it too.
+                let fd = unsafe { OwnedFd::from_raw_fd(file_descriptor) };
                 Ok(FileUploadTarget::Fd {
-                    fd: file_descriptor,
+                    fd,
                     result_tx,
                     progress_tx: Some(progress_tx),
                 })

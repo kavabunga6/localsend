@@ -27,7 +27,7 @@ class BigButton extends StatelessWidget {
     final buttonWidth = width ?? (sizingInformation.isDesktop ? desktopWidth : mobileWidth);
     return SizedBox(
       width: buttonWidth,
-      height: 65.0,
+      height: 45 + MediaQuery.textScalerOf(context).scale(20),
       child: ElevatedButton(
         style: ElevatedButton.styleFrom(
           backgroundColor: filled ? colorScheme.primary : colorScheme.secondaryContainerIfDark,
@@ -43,9 +43,12 @@ class BigButton extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Icon(icon),
-            FittedBox(
-              alignment: Alignment.bottomCenter,
-              child: Text(label, maxLines: 1),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.bottomCenter,
+                child: Text(label, maxLines: 1),
+              ),
             ),
           ],
         ),

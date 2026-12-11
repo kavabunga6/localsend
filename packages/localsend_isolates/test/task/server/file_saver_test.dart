@@ -55,6 +55,31 @@ void main() {
     expect(File(p.join(tempDir.path, 'file.txt')).readAsStringSync(), 'hello');
   });
 
+  test('parallel uploads reserve distinct unpublished names', () async {
+    final reserved = <String>{};
+    final paths = await Future.wait(
+      List.generate(
+        3,
+        (_) => digestFilePathAndPrepareDirectory(
+          parentDirectory: tempDir.path,
+          fileName: 'same.txt',
+          createdDirectories: {},
+          reservedPaths: reserved,
+        ),
+      ),
+    );
+    expect(paths.map((entry) => entry.$3), unorderedEquals(['same.txt', 'same (2).txt', 'same (3).txt']));
+    expect(tempDir.listSync(), isEmpty);
+  });
+
+  test('does not follow existing directory links beneath the destination', () async {
+    final destination = Directory(p.join(tempDir.path, 'destination'))..createSync();
+    final neighbor = Directory(p.join(tempDir.path, 'neighbor'))..createSync();
+    Link(p.join(destination.path, 'sub')).createSync(neighbor.path);
+    await expectLater(digest(destination.path, 'sub/nested/file.txt'), throwsA('Path traversal detected'));
+    expect(neighbor.listSync(), isEmpty);
+  }, skip: Platform.isWindows);
+
   test('still rejects path traversal', () async {
     await expectLater(
       digest(tempDir.path, p.join('..', 'escaped', 'file.txt')),

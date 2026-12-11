@@ -34,6 +34,10 @@ void main() {
         ),
       ),
     );
+    // The fork starts on Send by default. Explicitly exercise a user
+    // starting a file handoff while already on Receive.
+    ref.redux(homePageControllerProvider).dispatch(ChangeTabAction(HomeTab.receive));
+    await tester.pump();
   }
 
   Future<void> importDirectory(_SlowDirectory directory) {

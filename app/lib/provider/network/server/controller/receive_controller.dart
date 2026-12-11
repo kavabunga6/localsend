@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:collection/collection.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:localsend_app/model/state/server/receive_session_state.dart';
 import 'package:localsend_app/model/state/server/receiving_file.dart';
 import 'package:localsend_app/pages/home_page.dart';
@@ -15,8 +13,10 @@ import 'package:localsend_app/provider/file_transfer_provider.dart';
 import 'package:localsend_app/provider/http_provider.dart';
 import 'package:localsend_app/provider/logging/discovery_logs_provider.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
-import 'package:localsend_app/provider/network/server/server_provider.dart';
+import 'package:localsend_app/provider/network/server/controller/receive_request.dart';
+import 'package:localsend_app/provider/network/server/receive_gate.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
+import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/receive_history_provider.dart';
 import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/selection/selected_receiving_files_provider.dart';
@@ -26,19 +26,15 @@ import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
 import 'package:localsend_app/widget/dialogs/open_file_dialog.dart';
 import 'package:localsend_isolates/isolate.dart';
-import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/model/file_status.dart';
 import 'package:localsend_isolates/model/file_type.dart';
 import 'package:localsend_isolates/model/session_status.dart';
 import 'package:localsend_isolates/rust/api/server.dart' show SessionEndReasonV2;
 import 'package:localsend_isolates/util/rust.dart';
-import 'package:localsend_isolates/util/transfer_notification.dart';
 import 'package:logging/logging.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 import 'package:uuid/uuid.dart';
-import 'package:window_manager/window_manager.dart';
 
 final _logger = Logger('ReceiveController');
 
@@ -49,6 +45,23 @@ class ReceiveController {
   final ServerUtils server;
 
   ReceiveController(this.server);
+
+  // History writes share one preferences key. Serialize appends from parallel
+  // uploads, and never let a preferences error stall the transfer UI.
+  Future<void> _history = Future.value();
+
+  Future<void> _recordHistory(AddHistoryEntryAction entry) {
+    return _history = _history
+        .then<void>((_) async {
+          await server.ref.redux(receiveHistoryProvider).dispatchAsync(entry);
+        })
+        .catchError((Object error) {
+          _logger.warning('Could not update receive history');
+        });
+  }
+
+  String? _pending;
+  String? _automaticSession;
 
   /// A device registered itself on this server.
   Future<void> onRegister(HttpServerRegisterEvent event) async {
@@ -74,9 +87,27 @@ class ReceiveController {
       closeSession();
     }
 
+    final current = server.getStateOrNull();
+    if (current == null || !current.https || current.web != null) {
+      server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(sessionId: event.sessionId, config: null));
+      return;
+    }
+    final pending = _pending = event.sessionId;
     final settings = server.ref.read(settingsProvider);
-    final destinationDir = settings.destination ?? await getDefaultDestinationDirectory();
-    final cacheDir = await getCacheDirectory();
+    final String destinationDir;
+    final String cacheDir;
+    try {
+      destinationDir = settings.destination ?? await getDefaultDestinationDirectory();
+      cacheDir = await getCacheDirectory();
+    } catch (_) {
+      if (_pending == pending && identical(server.getStateOrNull(), current)) {
+        server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(sessionId: pending, config: null));
+        _pending = null;
+      }
+      _logger.warning('No receive directory available');
+      return;
+    }
+    if (_pending != pending || !identical(server.getStateOrNull(), current)) return;
     final sessionId = event.sessionId;
     final files = {
       for (final entry in event.files.entries) entry.key: entry.value.toDart(),
@@ -90,9 +121,6 @@ class ReceiveController {
     final senderFavorite = senderFingerprint == null
         ? null
         : server.ref.read(favoritesProvider).firstWhereOrNull((e) => e.fingerprint == senderFingerprint);
-
-    _logger.info('Session Id: $sessionId');
-    _logger.info('Destination Directory: $destinationDir');
 
     server.setState(
       (oldState) => oldState?.copyWith(
@@ -129,18 +157,14 @@ class ReceiveController {
           statuses: {for (final file in files.values) file.id: FileStatus.queue},
         );
 
-    bool quickSave = settings.quickSave && server.getState().session?.isMessageRequest != true;
-    final quickSaveFromFavorites = settings.quickSaveFromFavorites && server.getState().session?.isMessageRequest != true;
-    if (quickSaveFromFavorites && senderFavorite != null) {
-      quickSave = true;
-    }
-    if (server.getState().webUpload && settings.receiveViaLinkAutoAccept && server.getState().session?.isMessageRequest != true) {
-      // The upload page (receive via link) is being served and requests should be accepted automatically.
-      quickSave = true;
-    }
-
-    if (quickSave) {
-      // Push before accepting: the permission request in [acceptFileRequest] may block for a while.
+    if (mayAutoReceive(
+      https: current.https,
+      isMessage: server.getState().session!.isMessageRequest,
+      peer: senderFingerprint,
+      verified: server.ref.read(persistenceProvider).verifiedSenders,
+    )) {
+      _automaticSession = sessionId;
+      // Show progress before handing off file writes to the server isolate.
       // ignore: use_build_context_synchronously, unawaited_futures
       Routerino.context.pushImmediately(
         () => ProgressPage(
@@ -157,82 +181,8 @@ class ReceiveController {
       return;
     }
 
-    if (checkPlatformHasTray() && (await windowManager.isMinimized() || !(await windowManager.isVisible()) || !(await windowManager.isFocused()))) {
-      await showFromTray();
-    }
-
     final message = server.getState().session?.message;
-    if (message != null) {
-      // Message already received
-      await server.ref
-          .redux(receiveHistoryProvider)
-          .dispatchAsync(
-            AddHistoryEntryAction(
-              entryId: const Uuid().v4(),
-              fileName: message,
-              fileType: FileType.text,
-              path: null,
-              savedToGallery: false,
-              isMessage: true,
-              fileSize: utf8.encode(message).length,
-              senderAlias: server.getState().session!.senderAlias,
-              timestamp: DateTime.now().toUtc(),
-            ),
-          );
-    }
-
-    final receiveProvider = ViewProvider((ref) {
-      // No select: comparing the selected session runs the dart_mappable deep equality
-      // over the whole files map on every state change.
-      final session = ref.watch(serverProvider)?.session;
-      return ReceivePageVm(
-        status: session?.status,
-        sender: session?.sender ?? Device.empty,
-        // An anonymous sender (empty fingerprint) has nothing to verify.
-        showSenderInfo: session == null || session.sender.fingerprint.isNotEmpty,
-        files: session?.files.values.map((f) => f.file).toList() ?? [],
-        message: message,
-        onAccept: () async {
-          if (message != null) {
-            // accept nothing
-            await ref.notifier(serverProvider).acceptFileRequest({});
-            return;
-          }
-
-          final sessionId = ref.read(serverProvider)?.session?.sessionId;
-          if (sessionId == null) {
-            return;
-          }
-
-          final selectedFiles = ref.read(selectedReceivingFilesProvider);
-
-          // Push before accepting: the permission request in [acceptFileRequest] may block for a while.
-          unawaited(
-            Routerino.context.pushAndRemoveUntilImmediately(
-              removeUntil: ReceivePage,
-              builder: () => ProgressPage(
-                showAppBar: false,
-                closeSessionOnClose: true,
-                sessionId: sessionId,
-              ),
-            ),
-          );
-
-          await ref.notifier(serverProvider).acceptFileRequest(selectedFiles);
-        },
-        onDecline: () {
-          ref.notifier(serverProvider).declineFileRequest();
-        },
-        onClose: () {
-          ref.notifier(serverProvider).closeSession();
-        },
-      );
-    });
-
-    server.ref.notifier(selectedReceivingFilesProvider).setFiles(files.values.toList());
-
-    // ignore: use_build_context_synchronously, unawaited_futures
-    Routerino.context.push(() => ReceivePage(receiveProvider));
+    showReceiveRequest(server, sessionId, files.values.toList(), message);
   }
 
   /// An accepted file started being uploaded.
@@ -243,7 +193,7 @@ class ReceiveController {
     final receiveState = server.getStateOrNull()?.session;
     const allowedStates = {SessionStatus.sending, SessionStatus.finishedWithErrors};
     if (receiveState == null || receiveState.sessionId != event.sessionId || !allowedStates.contains(receiveState.status)) {
-      _logger.warning('Failing upload of file ${event.fileId}: no matching active session');
+      _logger.warning('Rejecting upload without a matching active session');
       // Fail the upload (and any further ones) by cancelling the session on the Rust side.
       server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerCancelSessionAction(sessionId: event.sessionId));
       return;
@@ -252,7 +202,7 @@ class ReceiveController {
     final fileId = event.fileId;
     final receivingFile = receiveState.files[fileId];
     if (receivingFile == null || receivingFile.desiredName == null) {
-      _logger.warning('Unexpected fileId: $fileId');
+      _logger.warning('Unrecognized file in receive session');
       server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerCancelSessionAction(sessionId: event.sessionId));
       return;
     }
@@ -285,38 +235,6 @@ class ReceiveController {
           fileId: event.fileId,
           progress: event.progress,
         );
-
-    _updateForegroundServiceProgress(receiveState);
-  }
-
-  /// Reports the total session progress to the foreground service notification,
-  /// so that it stays up to date while the app is minimized.
-  void _updateForegroundServiceProgress(ReceiveSessionState session) {
-    if (!TransferNotification.shouldUpdate) {
-      // Checked before the sum below because progress events arrive several times per second per file.
-      return;
-    }
-
-    final transferNotifier = server.ref.read(fileTransferProvider);
-    int currentBytes = 0;
-    int totalBytes = 0;
-    for (final receivingFile in session.files.values) {
-      if (receivingFile.desiredName == null) {
-        // not accepted by the user
-        continue;
-      }
-      final size = receivingFile.file.size;
-      totalBytes += size;
-      currentBytes += (transferNotifier.getProgress(sessionId: session.sessionId, fileId: receivingFile.file.id) * size).round();
-    }
-
-    TransferNotification.update(
-      sessionId: session.sessionId,
-      currentBytes: currentBytes,
-      totalBytes: totalBytes,
-      startTime: session.startTime,
-      endTime: session.endTime,
-    );
   }
 
   /// A file has been received completely (or failed) by the server isolate.
@@ -330,7 +248,7 @@ class ReceiveController {
     final fileId = event.fileId;
     final receivingFile = receiveState.files[fileId];
     if (receivingFile == null || receivingFile.desiredName == null) {
-      _logger.warning('Unexpected fileId: $fileId');
+      _logger.warning('Unrecognized file in receive session');
       return;
     }
 
@@ -352,21 +270,19 @@ class ReceiveController {
       );
 
       // Track it in history
-      await server.ref
-          .redux(receiveHistoryProvider)
-          .dispatchAsync(
-            AddHistoryEntryAction(
-              entryId: fileId,
-              fileName: receivingFile.desiredName!,
-              fileType: fileType,
-              path: filePath,
-              savedToGallery: event.savedToGallery,
-              isMessage: false,
-              fileSize: receivingFile.file.size,
-              senderAlias: receiveState.senderAlias,
-              timestamp: DateTime.now().toUtc(),
-            ),
-          );
+      await _recordHistory(
+        AddHistoryEntryAction(
+          entryId: const Uuid().v4(),
+          fileName: receivingFile.desiredName!,
+          fileType: fileType,
+          path: filePath,
+          savedToGallery: event.savedToGallery,
+          isMessage: false,
+          fileSize: receivingFile.file.size,
+          senderAlias: receiveState.senderAlias,
+          timestamp: DateTime.now().toUtc(),
+        ),
+      );
     } else {
       server.ref.notifier(fileTransferProvider).setStatus(sessionId: event.sessionId, fileId: fileId, status: FileStatus.failed);
       server.setState(
@@ -381,6 +297,7 @@ class ReceiveController {
       );
     }
 
+    if (server.getStateOrNull()?.session?.sessionId != event.sessionId) return;
     server.ref
         .notifier(fileTransferProvider)
         .setProgress(
@@ -390,17 +307,10 @@ class ReceiveController {
         );
 
     final session = server.getStateOrNull()?.session;
-    if (session == null) {
-      return;
-    }
-
-    _updateForegroundServiceProgress(session);
+    if (session == null || session.sessionId != event.sessionId) return;
 
     final statuses = server.ref.read(fileTransferProvider).getStatuses(session.sessionId);
     if (allowedStates.contains(session.status) && statuses.isFinishedOrError) {
-      // The transfer is over, the process no longer needs to be kept alive for it.
-      TransferNotification.stop(session.sessionId);
-
       final hasError = statuses.any((status) => status == FileStatus.failed);
       server.setState(
         (oldState) => oldState?.copyWith(
@@ -410,21 +320,10 @@ class ReceiveController {
           ),
         ),
       );
-      final settings = server.ref.read(settingsProvider);
-      // Only auto-close fully successful sessions: a failed file may still be
-      // retried by the sender (e.g. after a checksum mismatch), which requires
-      // the session to stay open.
-      bool quickSave = settings.quickSave && !hasError && server.getState().session?.isMessageRequest != true;
-      final quickSaveFromFavorites = settings.quickSaveFromFavorites && !hasError && server.getState().session?.isMessageRequest != true;
-      if (quickSaveFromFavorites && session.sender.fingerprint.isNotEmpty) {
-        final bool isFavorite = server.ref.read(favoritesProvider).any((e) => e.fingerprint == session.sender.fingerprint);
-        if (isFavorite) {
-          quickSave = true;
-        }
-      }
-      if (quickSave) {
+      if (!hasError && _automaticSession == event.sessionId) {
         // close the session **after** the response has been sent
         Future.delayed(Duration.zero, () {
+          if (server.getStateOrNull()?.session?.sessionId != event.sessionId) return;
           closeSession();
           _logger.info('Closing session');
 
@@ -465,6 +364,7 @@ class ReceiveController {
 
   /// The sender aborted the request while the user was still deciding.
   void onPrepareUploadAborted(HttpServerPrepareUploadAbortedEvent event) {
+    if (_pending == event.sessionId) _pending = null;
     final receiveSession = server.getStateOrNull()?.session;
     if (receiveSession == null || receiveSession.sessionId != event.sessionId || receiveSession.status != SessionStatus.waiting) {
       return;
@@ -528,8 +428,27 @@ class ReceiveController {
     if (fileNameMap.isEmpty) {
       // nothing selected, the Rust server responds with 204 and creates no session
       // This usually happens for message transfers
-      server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(config: _buildReceiveConfig(session, {})));
+      server.ref
+          .redux(parentIsolateProvider)
+          .dispatch(IsolateHttpServerPrepareUploadDecisionAction(sessionId: session.sessionId, config: _buildReceiveConfig(session, {})));
       closeSession();
+      final message = session.message;
+      if (message != null) {
+        // Merely opening a preview (or losing focus) is not an acknowledgement.
+        await _recordHistory(
+          AddHistoryEntryAction(
+            entryId: const Uuid().v4(),
+            fileName: message,
+            fileType: FileType.text,
+            path: null,
+            savedToGallery: false,
+            isMessage: true,
+            fileSize: utf8.encode(message).length,
+            senderAlias: session.senderAlias,
+            timestamp: DateTime.now().toUtc(),
+          ),
+        );
+      }
       return;
     }
 
@@ -569,35 +488,17 @@ class ReceiveController {
           },
         );
 
-    // The storage permission only exists below Android 13 (scoped storage): newer versions
-    // auto-deny the request, but the round trip through the system permission activity
-    // still blocks the UI noticeably.
-    final androidSdkInt = server.ref.read(deviceInfoProvider).androidSdkInt;
-    if (checkPlatform([TargetPlatform.android]) && androidSdkInt != null && androidSdkInt < 33) {
-      try {
-        final result = await Permission.storage.request();
-        _logger.info('storage permission: $result');
-      } catch (e) {
-        _logger.warning('Could not request storage permission', e);
-      }
-    }
-
-    // Keep the process alive for the whole transfer. Started here because:
-    // - the app is still in the foreground, and Android 12+ rejects starting a foreground service
-    //   from the background,
-    // - the service may ask for the notification permission, which Android cancels when it overlaps
-    //   with the storage permission requests above.
-    TransferNotification.start(sessionId: session.sessionId, receiving: true);
-
     // From here on, the server isolate receives all accepted files on its own
     // and reports back via upload progress/result events.
     final updatedSession = server.getStateOrNull()?.session;
-    if (updatedSession == null) {
+    if (updatedSession == null || updatedSession.sessionId != session.sessionId || updatedSession.status != SessionStatus.sending) {
       return;
     }
     server.ref
         .redux(parentIsolateProvider)
-        .dispatch(IsolateHttpServerPrepareUploadDecisionAction(config: _buildReceiveConfig(updatedSession, fileNameMap)));
+        .dispatch(
+          IsolateHttpServerPrepareUploadDecisionAction(sessionId: updatedSession.sessionId, config: _buildReceiveConfig(updatedSession, fileNameMap)),
+        );
   }
 
   HttpServerReceiveConfig _buildReceiveConfig(ReceiveSessionState session, Map<String, String> fileNameMap) {
@@ -617,7 +518,7 @@ class ReceiveController {
       return;
     }
 
-    server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(config: null));
+    server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerPrepareUploadDecisionAction(sessionId: session.sessionId, config: null));
     closeSession();
   }
 
@@ -656,24 +557,25 @@ class ReceiveController {
     // fail further uploads
     server.ref.redux(parentIsolateProvider).dispatch(IsolateHttpServerCancelSessionAction(sessionId: session.sessionId));
 
-    // notify sender
+    closeSession();
+
+    // Notify only the authenticated HTTPS peer. A failed asynchronous cancel
+    // must not escape the controller or clear a newly opened session.
     final target = session.sender;
+    if (!target.https || target.ip == null || !isCertificateHash(target.fingerprint)) return;
     try {
-      server.ref
+      await server.ref
           .read(httpProvider)
           .pinnedTo(target.fingerprint)
-          // ignore: unawaited_futures
           .cancel(
             protocol: target.getProtocolType(),
             ip: target.ip!,
             port: target.port,
             sessionId: session.sessionId,
           );
-    } catch (e) {
-      _logger.warning('Failed to notify sender', e);
+    } catch (_) {
+      _logger.warning('Failed to notify sender');
     }
-
-    closeSession();
   }
 
   void closeSession() {
@@ -682,7 +584,9 @@ class ReceiveController {
       return;
     }
 
-    TransferNotification.stop(sessionId);
+    _pending = null;
+    _automaticSession = null;
+    server.ref.notifier(selectedReceivingFilesProvider).setFiles(const []);
 
     server.setState(
       (oldState) => oldState?.copyWith(
@@ -698,8 +602,6 @@ void _cancelBySender(ServerUtils server) {
   if (receiveSession == null) {
     return;
   }
-
-  TransferNotification.stop(receiveSession.sessionId);
 
   if (receiveSession.status == SessionStatus.waiting) {
     // received cancel during accept/decline

@@ -38,10 +38,10 @@ import 'package:localsend_app/util/native/device_info_helper.dart';
 import 'package:localsend_app/util/native/exit_helper.dart';
 import 'package:localsend_app/util/native/macos_channel.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/native/receive_lifecycle.dart';
 import 'package:localsend_app/util/native/tray_helper.dart';
 import 'package:localsend_app/util/notification_strings.dart';
 import 'package:localsend_app/util/ui/dynamic_colors.dart';
-import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/dialogs/local_network_dialog.dart';
 import 'package:localsend_isolates/isolate.dart';
 import 'package:localsend_isolates/model/dto/file_dto.dart';
@@ -114,7 +114,7 @@ Future<RefenaContainer> preInit(List<String> args) async {
     final handedOver = await notifyRunningInstance(
       securityContext: persistenceService.getSecurityContext(),
       port: persistenceService.getPort(),
-      https: persistenceService.isHttps(),
+      https: true,
       showToken: persistenceService.getShowToken(),
       args: args,
     );
@@ -188,7 +188,7 @@ Future<RefenaContainer> preInit(List<String> args) async {
             protocol: settings.https ? ProtocolType.https : ProtocolType.http,
             multicastGroup: settings.multicastGroup,
             discoveryTimeout: settings.discoveryTimeout,
-            serverRunning: true,
+            serverRunning: false,
             download: false,
           ),
         ),
@@ -229,18 +229,20 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
     }
   }
 
-  try {
-    await ref.notifier(serverProvider).startServerFromSettings();
-  } catch (e) {
-    if (context.mounted) {
-      context.showSnackBar(e.toString());
-    }
-  }
+  if (appStart) {
+    ref
+        .notifier(serverProvider)
+        .gate
+        .update(
+          ready: true,
+          foreground: receiveForeground(WidgetsBinding.instance.lifecycleState),
+        );
 
-  try {
-    ref.redux(nearbyDevicesProvider).dispatchAsync(StartDiscoveryListener()); // ignore: unawaited_futures
-  } catch (e) {
-    _logger.warning('Starting discovery listener failed', e);
+    try {
+      ref.redux(nearbyDevicesProvider).dispatchAsync(StartDiscoveryListener()); // ignore: unawaited_futures
+    } catch (e) {
+      _logger.warning('Starting discovery listener failed', e);
+    }
   }
 
   // ignore: dead_code

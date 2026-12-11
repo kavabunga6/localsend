@@ -2,6 +2,8 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 #include <flutter/flutter_view_controller.h>
 
 #include <memory>
@@ -25,6 +27,12 @@ class FlutterWindow : public Win32Window {
  private:
   // The project to run.
   flutter::DartProject project_;
+
+  // Session notifications distinguish a visible, unfocused window from a
+  // locked or disconnected desktop. Registration can fail during boot.
+  bool session_registered_ = false;
+  bool session_available_ = true;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> session_channel_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;

@@ -1,4 +1,10 @@
-# Code signing policy
+# Code signing for this fork
+
+Local previews have separate release identities and do not inherit LocalSend's store approvals, SignPath certificate or publisher name. See [Build and verification](docs/builds.md). Do not reuse the original project's signing materials.
+
+The following describes the upstream LocalSend policy only.
+
+## Upstream code signing policy
 
 Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
