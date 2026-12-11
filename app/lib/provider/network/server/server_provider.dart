@@ -36,34 +36,6 @@ final serverProvider = NotifierProvider<ServerService, ServerState?>(
   (ref) {
     return ServerService();
   },
-  onChanged: (_, next, ref) {
-    final settings = ref.read(settingsProvider);
-    final syncState = ref.read(parentIsolateProvider).syncState;
-    final syncStatePrev = (syncState.alias, syncState.port, syncState.protocol, syncState.serverRunning, syncState.download);
-    final syncStateNext = (
-      next?.alias ?? settings.alias,
-      next?.port ?? settings.port,
-      (next?.https ?? settings.https) ? ProtocolType.https : ProtocolType.http,
-      next != null,
-      next?.webDownloadState != null,
-    );
-
-    if (syncStatePrev == syncStateNext) {
-      return;
-    }
-
-    ref
-        .redux(parentIsolateProvider)
-        .dispatch(
-          IsolateSyncServerStateAction(
-            alias: syncStateNext.$1,
-            port: syncStateNext.$2,
-            protocol: syncStateNext.$3,
-            serverRunning: syncStateNext.$4,
-            download: syncStateNext.$5,
-          ),
-        );
-  },
 );
 
 class ServerService extends Notifier<ServerState?> {
@@ -102,6 +74,7 @@ class ServerService extends Notifier<ServerState?> {
     },
     stop: stopServer,
     revoke: () {
+      _hideReceiver();
       // Clear foreground UI and multicast state before waiting for native I/O.
       final hasSession = state?.session != null;
       if (hasSession) closeSession();
@@ -249,12 +222,14 @@ class ServerService extends Notifier<ServerState?> {
       web: web,
     );
 
+    _syncServerState(alias: alias, port: port, https: https, serverRunning: true, download: false);
     state = newServerState;
     _logger.info('Server started. (Port: $port, ${https ? 'HTTPS' : 'HTTP'} only)');
     return newServerState;
   }
 
   Future<void> stopServer() async {
+    _hideReceiver();
     _logger.info('Stopping server...');
     final subscription = _subscription;
     _subscription = null;
@@ -403,6 +378,12 @@ class ServerService extends Notifier<ServerState?> {
         _logger.warning('The server listener failed: ${event.error}. Retrying.');
         gate.update(retry: true);
     }
+  }
+
+  void _hideReceiver() {
+    final current = ref.read(parentIsolateProvider).syncState;
+    if (!current.serverRunning) return;
+    _syncServerState(alias: current.alias, port: current.port, https: true, serverRunning: false, download: false);
   }
 
   void _syncServerState({
