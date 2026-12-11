@@ -53,11 +53,28 @@ class DiscoveryService {
   }
 
   Future<void> _runListener(StreamController<DiscoveryEvent> events) async {
-    // Announcements are only answered while the server runs: the answer would
-    // advertise an HTTP port that nobody listens on otherwise.
+    // Keep passive listening available in Send mode. No delayed announcement
+    // bursts survive a tab change. The Rust side also checks the bound port.
+    Timer? pulse;
+    Future<void> syncVisibility(RsDiscovery discovery) async {
+      final current = _ref.read(syncProvider).serverRunning;
+      await discovery.setAnswerAnnouncements(answer: current);
+      if (current && identical(discovery, _discovery) && _ref.read(syncProvider).serverRunning) {
+        await discovery.announce();
+      }
+    }
+
+    Future<void> pending = Future<void>.value();
+    void updateVisibility(RsDiscovery discovery) {
+      pending = pending.then((_) => syncVisibility(discovery)).catchError((Object error) {
+        _logger.warning('Could not update receive visibility', error);
+      });
+    }
+
     _ref.stream(syncProvider).listen((event) {
       if (event.prev.serverRunning != event.next.serverRunning) {
-        unawaited(_discovery?.setAnswerAnnouncements(answer: event.next.serverRunning));
+        final discovery = _discovery;
+        if (discovery != null) updateVisibility(discovery);
       }
     });
 
@@ -95,14 +112,11 @@ class DiscoveryService {
         _logger.warning('Discovery runs without multicast (group: ${syncState.multicastGroup}, port: ${syncState.port}): $multicastError');
       }
 
-      if (!_ref.read(syncProvider).serverRunning) {
-        await discovery.setAnswerAnnouncements(answer: false);
-      }
-
       _discovery = discovery;
-
-      // Tell everyone in the network that I am online.
-      unawaited(discovery.announce());
+      updateVisibility(discovery);
+      pulse = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (_ref.read(syncProvider).serverRunning) updateVisibility(discovery);
+      });
 
       await for (final event in discovery.listen()) {
         if (!events.isClosed) {
@@ -110,6 +124,7 @@ class DiscoveryService {
         }
       }
 
+      pulse.cancel();
       _discovery = null;
 
       if (_restartRequested) {
@@ -190,9 +205,7 @@ class DiscoveryService {
 
     final protocol = https ? rust_model.ProtocolType.https : rust_model.ProtocolType.http;
     await discovery.discoverStaged(
-      channels: [
-        for (final (host, port) in favorites) RsDeviceChannel(host: host, port: port, protocol: protocol),
-      ],
+      channels: [for (final (host, port) in favorites) RsDeviceChannel(host: host, port: port, protocol: protocol)],
       interfaceIps: networkInterfaces,
       port: port,
       protocol: protocol,

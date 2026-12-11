@@ -53,6 +53,9 @@ class _FavoritesDialogState extends State<FavoritesDialog> with Refena {
           );
 
       final device = response.body.toDevice(favorite.ip, favorite.port, https);
+      if (device.fingerprint != favorite.fingerprint) {
+        throw StateError('The certificate no longer matches this favorite.');
+      }
 
       if (mounted) {
         context.pop(device);

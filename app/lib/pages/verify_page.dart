@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/util/fingerprint_alphabet.dart';
+import 'package:localsend_app/util/receive_strings.dart';
+import 'package:localsend_app/util/ui/snackbar.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -36,7 +38,10 @@ enum VerifyMode {
 class VerifyPage extends StatefulWidget {
   final CombinedFingerprint fingerprint;
 
-  const VerifyPage({required this.fingerprint});
+  /// Provided only by the receiving side for the current mTLS session.
+  final Future<bool> Function()? confirmSender;
+
+  const VerifyPage({required this.fingerprint, this.confirmSender});
 
   @override
   State<VerifyPage> createState() => _VerifyPageState();
@@ -44,6 +49,7 @@ class VerifyPage extends StatefulWidget {
 
 class _VerifyPageState extends State<VerifyPage> {
   VerifyMode _mode = VerifyMode.icons;
+  bool _saving = false;
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +83,29 @@ class _VerifyPageState extends State<VerifyPage> {
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
           ),
+          if (widget.confirmSender != null) ...[
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              icon: const Icon(Icons.verified_user_outlined),
+              label: Text(ReceiveStrings(context).confirm, textAlign: TextAlign.center),
+              onPressed: _saving ? null : () async {
+                setState(() => _saving = true);
+                bool ok = false;
+                try {
+                  ok = await widget.confirmSender!();
+                } catch (_) {
+                  // Fail closed; do not claim a pairing was persisted.
+                }
+                if (!context.mounted) return;
+                if (ok) {
+                  Navigator.of(context).pop();
+                } else {
+                  setState(() => _saving = false);
+                  context.showSnackBar(ReceiveStrings(context).failed);
+                }
+              },
+            ),
+          ],
         ],
       ),
     );

@@ -9,6 +9,9 @@ import 'package:localsend_app/pages/receive_options_page.dart';
 import 'package:localsend_app/pages/verify_page.dart';
 import 'package:localsend_app/pages/web_share_page.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
+import 'package:localsend_app/provider/network/server/receive_gate.dart';
+import 'package:localsend_app/provider/network/server/server_provider.dart';
+import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/selection/selected_receiving_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/device_type_ext.dart';
@@ -165,11 +168,25 @@ class _ReceivePageState extends State<ReceivePage> with Refena {
                                               TextButton.icon(
                                                 onPressed: !vm.sender.https
                                                     ? null
-                                                    : () async => await context.push(
-                                                        () => VerifyPage(
-                                                          fingerprint: CombinedFingerprint.load(context, vm.sender.fingerprint),
-                                                        ),
-                                                      ),
+                                                    : () async {
+                                                        final peer = vm.sender.fingerprint;
+                                                        final sessionId = ref.read(serverProvider)?.session?.sessionId;
+                                                        final pair = CombinedFingerprint.load(context, peer);
+                                                        await context.push(
+                                                          () => VerifyPage(
+                                                            fingerprint: pair,
+                                                            confirmSender: () async {
+                                                              if (!mounted || !isCertificateHash(peer)) return false;
+                                                              final current = ref.read(serverProvider);
+                                                              final session = current?.session;
+                                                              if (current == null || !current.https || current.web != null ||
+                                                                  session == null || session.status != SessionStatus.waiting ||
+                                                                  session.sessionId != sessionId || session.sender.fingerprint != peer) return false;
+                                                              return ref.read(persistenceProvider).verifySender(peer);
+                                                            },
+                                                          ),
+                                                        );
+                                                      },
                                                 style: TextButton.styleFrom(
                                                   foregroundColor: Theme.of(context).colorScheme.onSurface,
                                                 ),

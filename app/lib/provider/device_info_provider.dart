@@ -33,13 +33,16 @@ final deviceFullInfoProvider = ViewProvider((ref) {
   final networkInfo = ref.watch(localIpProvider);
   final serverState = ref.watch(serverProvider);
   final rawInfo = ref.watch(deviceInfoProvider);
-  final securityContext = ref.read(securityProvider);
+  final settings = ref.watch(settingsProvider);
+  final securityContext = ref.watch(securityProvider);
   return Device(
     signalingId: null,
     ip: networkInfo.localIps.firstOrNull ?? '-',
     version: protocolVersion,
-    port: serverState?.port ?? -1,
-    alias: serverState?.alias ?? '-',
+    // A sender has no open receive server. Its request still needs a
+    // valid protocol port and local alias; never encode the old -1 sentinel.
+    port: serverState?.port ?? (settings.port > 0 && settings.port <= 65535 ? settings.port : defaultPort),
+    alias: serverState?.alias ?? settings.alias,
     https: serverState?.https ?? true,
     fingerprint: securityContext.certificateHash,
     deviceModel: rawInfo.deviceModel,

@@ -59,6 +59,39 @@ impl LsHttpClientV2 {
         Ok(Self { client })
     }
 
+    /// Read the same peer metadata without registering our own listener.
+    /// The identity comes from the authenticated handshake, never from JSON.
+    /// No redirect or proxy. A known peer still uses its pinned certificate.
+    pub async fn lookup_https(
+        &self,
+        ip: &str,
+        port: u16,
+    ) -> Result<ResultWithPublicKey<RegisterResponseDtoV2>, ClientError> {
+        let url = TargetUrl {
+            version: ApiVersion::V2,
+            protocol: ProtocolType::Https.as_str(),
+            host: ip.to_owned(),
+            port,
+            path: "/info",
+            params: &[],
+        }
+        .to_string();
+        let response = self.client.get(&url).send().await?;
+        if response.status() != StatusCode::OK {
+            return response.into_error().await;
+        }
+        let public_key = super::verify_cert_from_res(&response, None)?;
+        let fingerprint = super::cert_fingerprint_from_res(&response)?;
+        // /info and /register have identical v2 response fields.
+        let mut body = response.json::<RegisterResponseDtoV2>().await?;
+        body.fingerprint.clone_from(&fingerprint);
+        Ok(ResultWithPublicKey {
+            public_key: Some(public_key),
+            cert_fingerprint: Some(fingerprint),
+            body,
+        })
+    }
+
     /// Registers with another device for discovery.
     ///
     /// POST /api/localsend/v2/register

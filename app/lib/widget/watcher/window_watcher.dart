@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
+import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/window_dimensions_provider.dart';
 import 'package:localsend_app/util/native/exit_helper.dart';
@@ -89,6 +90,7 @@ class _WindowWatcherState extends State<WindowWatcher> with WindowListener, Refe
 
   @override
   Future<void> onWindowClose() async {
+    ref.notifier(serverProvider).gate.update(windowActive: false);
     final windowOffset = await windowManager.getPosition();
     final windowSize = await windowManager.getSize();
     await _dimensionsController?.storeDimensions(windowOffset: windowOffset, windowSize: windowSize);
@@ -110,13 +112,20 @@ class _WindowWatcherState extends State<WindowWatcher> with WindowListener, Refe
   }
 
   @override
+  void onWindowBlur() {
+    ref.notifier(serverProvider).gate.update(windowActive: false);
+  }
+
+  @override
   void onWindowFocus() {
+    ref.notifier(serverProvider).gate.update(windowActive: true);
     // call set state according to window_manager README
     setState(() {});
   }
 
   @override
   void onWindowMinimize() {
+    ref.notifier(serverProvider).gate.update(windowActive: false);
     ref.notifier(sleepProvider).setState((_) => true);
   }
 

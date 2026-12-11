@@ -90,6 +90,10 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     required List<CrossFile> files,
     required bool background,
   }) async {
+    if (!target.https || target.ip == null || target.fingerprint.isEmpty) {
+      _logger.warning('Not sending to a destination without a pinned HTTPS endpoint.');
+      return;
+    }
     // Pinned to the device the user picked, so the request is not sent at all
     // if someone else answers on that address.
     final client = ref.read(httpProvider).pinnedTo(target.fingerprint);

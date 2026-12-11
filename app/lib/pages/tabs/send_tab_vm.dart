@@ -6,11 +6,9 @@ import 'package:localsend_app/model/send_mode.dart';
 import 'package:localsend_app/pages/progress_page.dart';
 import 'package:localsend_app/pages/send_page.dart';
 import 'package:localsend_app/pages/tabs/send_tab.dart';
-import 'package:localsend_app/pages/web_share_page.dart';
 import 'package:localsend_app/provider/favorites_provider.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
-import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
@@ -52,7 +50,7 @@ final sendTabVmProvider = ViewProvider((ref) {
   final sendMode = ref.watch(settingsProvider.select((s) => s.sendMode));
   final selectedFiles = ref.watch(selectedSendingFilesProvider);
   final localIps = ref.watch(localIpProvider).localIps;
-  final nearbyDevices = ref.watch(nearbyDevicesProvider).allDevices.values;
+  final nearbyDevices = ref.watch(nearbyDevicesProvider).allDevices.values.where(isReachableReceiver);
   final favoriteDevices = ref.watch(favoritesProvider);
 
   return SendTabVm(
@@ -119,24 +117,7 @@ final sendTabVmProvider = ViewProvider((ref) {
       }
     },
     onTapSendMode: (context, mode) async {
-      if (mode == SendMode.link) {
-        var files = ref.read(selectedSendingFilesProvider);
-        if (files.isEmpty) {
-          await AddFileDialog.open(
-            context: context,
-            options: pickerOptions,
-          );
-        }
-
-        files = ref.read(selectedSendingFilesProvider);
-
-        if (files.isEmpty || !context.mounted) {
-          return;
-        }
-        await context.push(() => WebSharePage(files: files));
-        return;
-      }
-
+      if (mode == SendMode.link) return;
       await ref.notifier(settingsProvider).setSendMode(mode);
       if (mode != SendMode.multiple) {
         ref.notifier(sendProvider).clearAllSessions();
@@ -219,17 +200,3 @@ final sendTabVmProvider = ViewProvider((ref) {
     },
   );
 });
-
-class SendTabInitAction extends AsyncGlobalAction {
-  final BuildContext context;
-
-  SendTabInitAction(this.context);
-
-  @override
-  Future<void> reduce() async {
-    final devices = ref.read(nearbyDevicesProvider).devices;
-    if (devices.isEmpty) {
-      await dispatchAsync(StartSmartScan());
-    }
-  }
-}

@@ -4,12 +4,12 @@ import 'package:localsend_app/model/state/server/server_state.dart';
 import 'package:localsend_app/pages/home_page.dart';
 import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/receive_history_page.dart';
-import 'package:localsend_app/pages/web_share_page.dart';
 import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/ip_helper.dart';
+import 'package:localsend_app/util/receive_strings.dart';
 import 'package:localsend_app/widget/animations/initial_fade_transition.dart';
 import 'package:localsend_app/widget/column_list_view.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
@@ -17,7 +17,6 @@ import 'package:localsend_app/widget/local_send_logo.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
 import 'package:localsend_app/widget/rotating_widget.dart';
 import 'package:localsend_isolates/util/sleep.dart';
-import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
@@ -53,6 +52,7 @@ class _ReceiveTabState extends State<ReceiveTab> {
 
   @override
   Widget build(BuildContext context) {
+    final strings = ReceiveStrings(context);
     final alias = context.watch(settingsProvider.select((s) => s.alias));
     final serverState = context.watch(serverProvider);
     final localIps = context.watch(localIpProvider.select((s) => s.localIps));
@@ -102,18 +102,19 @@ class _ReceiveTabState extends State<ReceiveTab> {
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Center(
+                  if (serverState == null)
+                    Center(
                       child: OutlinedButton.icon(
-                        onPressed: () async {
-                          await context.global.dispatchAsync(NavigateAction.push(const WebSharePage()));
-                        },
-                        icon: Icon(Icons.language),
-                        label: Text(t.receiveTab.link),
+                        onPressed: () => context.ref.notifier(serverProvider).gate.update(retry: true),
+                        icon: const Icon(Icons.refresh),
+                        label: Text(strings.retry),
                       ),
-                    ),
-                  ),
+                    )
+                  else ...[
+                    Text(strings.waiting, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 8),
+                    Text(strings.scope, textAlign: TextAlign.center),
+                  ],
                   const SizedBox(height: 15),
                 ],
               ),
@@ -161,7 +162,13 @@ class _CornerButtons extends StatelessWidget {
                 duration: const Duration(milliseconds: 200),
                 child: CustomIconButton(
                   onPressed: () async {
-                    await context.push(() => const ReceiveHistoryPage());
+                    final gate = context.ref.notifier(serverProvider).gate;
+                    gate.update(history: true);
+                    try {
+                      await context.push(() => const ReceiveHistoryPage());
+                    } finally {
+                      gate.update(history: false);
+                    }
                   },
                   child: const Icon(Icons.history),
                 ),

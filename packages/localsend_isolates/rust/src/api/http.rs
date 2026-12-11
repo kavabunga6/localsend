@@ -4,14 +4,15 @@ use crate::frb_generated::StreamSink;
 use flutter_rust_bridge::frb;
 pub use localsend::http::client::{ClientError, LsHttpClientVersion};
 pub use localsend::http::dto::{
-    PrepareUploadRequestDto, PrepareUploadResponseDto, PrepareUploadResult,
-    RegisterDto, RegisterResponseDto,
+    PrepareUploadRequestDto, PrepareUploadResponseDto, PrepareUploadResult, RegisterDto,
+    RegisterResponseDto,
 };
 use localsend::model::discovery::ProtocolType;
 use localsend::util::error::ErrorChain;
 
 pub struct RsHttpClient {
     inner: localsend::http::client::LsHttpClient,
+    pinned: bool,
 }
 
 /// Creates an HTTP client.
@@ -28,6 +29,7 @@ pub fn create_client(
     expected_fingerprint: Option<String>,
     timeout_ms: Option<u32>,
 ) -> Result<RsHttpClient, RsHttpClientError> {
+    let pinned = expected_fingerprint.as_ref().is_some_and(|s| !s.is_empty());
     let inner = localsend::http::client::LsHttpClient::new(
         &private_key,
         &cert,
@@ -37,10 +39,20 @@ pub fn create_client(
     )
     .map_err(RsHttpClientError::from)?;
 
-    Ok(RsHttpClient { inner })
+    Ok(RsHttpClient { inner, pinned })
 }
 
 impl RsHttpClient {
+    fn require_pinned_https(&self, protocol: ProtocolType) -> Result<(), RsHttpClientError> {
+        if self.pinned && protocol == ProtocolType::Https {
+            Ok(())
+        } else {
+            Err(RsHttpClientError::Other(
+                "File transfers require pinned HTTPS".into(),
+            ))
+        }
+    }
+
     pub async fn register(
         &self,
         protocol: ProtocolType,
@@ -48,15 +60,25 @@ impl RsHttpClient {
         port: u16,
         payload: RegisterDto,
     ) -> Result<ResultWithPublicKeyRegisterResponseDto, RsHttpClientError> {
-        let response = self
-            .inner
-            .register(protocol, ip, port, payload)
+        // The manual address and favorite dialogs use this legacy FRB entry
+        // point. Looking up an address must not register an incoming server.
+        let _ = payload;
+        let localsend::http::client::LsHttpClient::V2(client) = &self.inner else {
+            return Err(RsHttpClientError::Other(
+                "Only HTTPS v2 lookup is enabled".into(),
+            ));
+        };
+        if protocol != ProtocolType::Https {
+            return Err(RsHttpClientError::Other("HTTPS is required".into()));
+        }
+        let response = client
+            .lookup_https(ip, port)
             .await
             .map_err(RsHttpClientError::from)?;
 
         Ok(ResultWithPublicKeyRegisterResponseDto {
             public_key: response.public_key,
-            body: response.body,
+            body: response.body.into(),
         })
     }
 
@@ -70,6 +92,7 @@ impl RsHttpClient {
         pin: Option<String>,
         cancel_token: &RsCancellationToken,
     ) -> Result<PrepareUploadResult, RsHttpClientError> {
+        self.require_pinned_https(protocol)?;
         let response = self
             .inner
             .prepare_upload(
@@ -110,6 +133,7 @@ impl RsHttpClient {
         cancel_token: &RsCancellationToken,
     ) {
         let result = async {
+            self.require_pinned_https(protocol)?;
             let content = resolve_file_content(binary, path, file_descriptor)?;
             let last_emit = std::cell::Cell::new(None::<std::time::Instant>);
             let progress_sink = sink.clone();
@@ -164,6 +188,7 @@ impl RsHttpClient {
         port: u16,
         session_id: &str,
     ) -> Result<(), RsHttpClientError> {
+        self.require_pinned_https(protocol)?;
         self.inner
             .cancel(protocol, ip, port, session_id)
             .await

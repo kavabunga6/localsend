@@ -8,7 +8,7 @@ use localsend::http::server::internal::{InternalConfig, InternalEvent};
 pub use localsend::http::server::v2::SessionEndReasonV2;
 use localsend::http::server::v2::{PrepareUploadDecisionV2, ServerEventV2};
 use localsend::http::server::web::{
-    WebConfig, WebMode as CoreWebMode, WebDownloadConfig, WebDownloadEvent,
+    WebConfig, WebDownloadConfig, WebDownloadEvent, WebMode as CoreWebMode,
 };
 pub use localsend::http::server::web::{WebI18n, WebPages};
 use localsend::http::state::ClientInfo;
@@ -16,7 +16,13 @@ use localsend::model::discovery::DeviceType;
 use localsend::model::discovery::ProtocolType;
 use localsend::model::transfer::{FileContent, FileDto};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, LazyLock};
+
+/// Zero until a receive-only HTTPS server is actually bound. An old instance
+/// cannot silence its replacement: only the owner of the stop token clears it.
+pub(super) static RECEIVE_PORT: LazyLock<Arc<AtomicU16>> =
+    LazyLock::new(|| Arc::new(AtomicU16::new(0)));
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 /// Events emitted by the HTTP server that must be handled by the application.
@@ -135,6 +141,7 @@ impl ServerInstance {
     /// can be bound again. Does nothing when already stopped.
     async fn stop(&self) {
         if let Some(stop_tx) = self.stop_tx.lock().await.take() {
+            RECEIVE_PORT.store(0, Ordering::Release);
             let _ = stop_tx.send(());
             self.handle.wait_stopped().await;
         }
@@ -221,6 +228,11 @@ pub async fn start_server(
         previous.stop().await;
     }
 
+    anyhow::ensure!(tls.is_some(), "Unencrypted receiving is disabled");
+    anyhow::ensure!(
+        matches!(&web.mode, WebMode::Disabled),
+        "Web sharing is disabled"
+    );
     let (event_tx, event_rx) = mpsc::channel::<ServerEventV2>(16);
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
 
@@ -276,6 +288,7 @@ pub async fn start_server(
     )
     .await?;
 
+    RECEIVE_PORT.store(handle.port(), Ordering::Release);
     let instance = Arc::new(ServerInstance {
         handle,
         stop_tx: Mutex::new(Some(stop_tx)),

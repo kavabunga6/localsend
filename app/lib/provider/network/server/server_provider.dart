@@ -1,22 +1,26 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/state/server/server_state.dart';
 import 'package:localsend_app/model/state/server/web_share_state.dart';
+import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/server/controller/receive_controller.dart';
 import 'package:localsend_app/provider/network/server/controller/send_controller.dart';
+import 'package:localsend_app/provider/network/server/receive_gate.dart';
 import 'package:localsend_app/provider/network/server/server_utils.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/alias_generator.dart';
+import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/util/native/web_pages_loader.dart';
 import 'package:localsend_isolates/constants.dart';
 import 'package:localsend_isolates/isolate.dart';
 import 'package:localsend_isolates/model/dto/multicast_dto.dart';
 import 'package:localsend_isolates/rust/api/server.dart' show WebI18n, WebMode, WebParams;
-import 'package:localsend_isolates/util/rust.dart';
 import 'package:logging/logging.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 final _logger = Logger('Server');
@@ -77,6 +81,36 @@ class ServerService extends Notifier<ServerState?> {
 
   ServerService();
 
+  bool _requestedLegacyStorage = false;
+
+  late final ReceiveGate gate = ReceiveGate(
+    start: (lease) async {
+      // A permission dialog can take focus. Request it before advertising,
+      // never after a sender has already offered files.
+      if (!_requestedLegacyStorage && checkPlatform([TargetPlatform.android])) {
+        final sdk = ref.read(deviceInfoProvider).androidSdkInt;
+        if (sdk != null && sdk < 33) {
+          _requestedLegacyStorage = true;
+          try {
+            await Permission.storage.request();
+          } catch (e) {
+            _logger.warning('Could not request storage permission', e);
+          }
+        }
+      }
+      if (gate.owns(lease)) await startServerFromSettings();
+    },
+    stop: stopServer,
+    revoke: () {
+      // Clear foreground UI and multicast state before waiting for native I/O.
+      final hasSession = state?.session != null;
+      if (hasSession) closeSession();
+      state = null;
+      if (hasSession) ref.global.dispatch(NavigateAction.popUntilRoot());
+    },
+    onError: (error, stack) => _logger.warning('Receive listener transition failed', error, stack),
+  );
+
   @override
   ServerState? init() {
     return null;
@@ -109,15 +143,15 @@ class ServerService extends Notifier<ServerState?> {
   }
 
   /// Starts the server.
-  /// Passing a [web] share additionally serves the download page
-  /// ([WebShareDownload], so web browsers can download the offered files)
-  /// or the upload page ([WebShareUpload], so web browsers can upload files).
+  /// Never relax client-certificate requirements for a browser peer.
   Future<ServerState?> startServer({
     required String alias,
     required int port,
     required bool https,
     WebShareState? web,
   }) async {
+    if (!gate.allowed || !https || web != null) return null;
+    final lease = gate.lease;
     if (state != null) {
       _logger.info('Server already running.');
       return null;
@@ -128,7 +162,7 @@ class ServerService extends Notifier<ServerState?> {
       alias = generateRandomAlias();
     }
 
-    if (port < 0 || port > 65535) {
+    if (port <= 0 || port > 65535) {
       port = defaultPort;
     }
 
@@ -136,33 +170,22 @@ class ServerService extends Notifier<ServerState?> {
 
     // The server isolate derives its configuration from the sync state,
     // so it must be published before the start task.
-    _syncServerState(alias: alias, port: port, https: https, serverRunning: true, download: web is WebShareDownload);
+    _syncServerState(alias: alias, port: port, https: https, serverRunning: false, download: false);
 
     final settings = ref.read(settingsProvider);
     // Custom pages provided by the user next to the executable, if any.
     // A custom error-403.html replaces the built-in 403 page even while no web
     // share is active; client certificates stay mandatory in that mode.
     final customWebPages = await loadCustomWebPages();
+    if (!gate.owns(lease)) return null;
     final events = ref
         .redux(parentIsolateProvider)
         .dispatchTakeResult(
           IsolateHttpServerStartAction(
-            pin: switch (web) {
-              WebShareUpload(:final pin) => pin,
-              _ => settings.receivePin,
-            },
+            pin: settings.receivePin,
             verifyChecksums: settings.verifyChecksums,
             web: WebParams(
-              mode: switch (web) {
-                WebShareDownload(:final state, :final pin) => WebMode.download(
-                  files: {
-                    for (final entry in state.files.entries) entry.key: entry.value.file.toRust(),
-                  },
-                  pin: pin,
-                ),
-                WebShareUpload() => const WebMode.upload(),
-                null => const WebMode.disabled(),
-              },
+              mode: const WebMode.disabled(),
               i18N: WebI18n(
                 waiting: t.web.waiting,
                 enterPin: t.web.enterPin,
@@ -191,7 +214,10 @@ class ServerService extends Notifier<ServerState?> {
           }
           return;
         }
-        _handleEvent(event);
+        if (gate.owns(lease)) _handleEvent(event);
+      },
+      onDone: () {
+        if (!started.isCompleted) started.completeError(StateError('Server closed before startup'));
       },
       onError: (Object error) {
         if (!started.isCompleted) {
@@ -212,6 +238,8 @@ class ServerService extends Notifier<ServerState?> {
     }
 
     _subscription = subscription;
+    // The queued stop still owns this subscription if we left during bind.
+    if (!gate.owns(lease)) return null;
 
     final newServerState = ServerState(
       alias: alias,
@@ -228,9 +256,15 @@ class ServerService extends Notifier<ServerState?> {
 
   Future<void> stopServer() async {
     _logger.info('Stopping server...');
-    await _subscription?.cancel();
+    final subscription = _subscription;
     _subscription = null;
-    await ref.redux(parentIsolateProvider).dispatchAsync(IsolateHttpServerStopAction());
+    if (subscription != null) {
+      try {
+        await ref.redux(parentIsolateProvider).dispatchAsync(IsolateHttpServerStopAction());
+      } finally {
+        await subscription.cancel();
+      }
+    }
     state = null;
     _logger.info('Server stopped.');
   }
@@ -366,67 +400,8 @@ class ServerService extends Notifier<ServerState?> {
         // ignore: discarded_futures
         _sendController.onFileDownload(event);
       case HttpServerListenerFailedEvent():
-        // ignore: discarded_futures
-        _restartAfterListenerFailure(event.error);
-    }
-  }
-
-  /// Restarts the server after its listening socket failed permanently,
-  /// e.g. because iOS reclaimed it while the app was suspended.
-  /// The Rust server has already stopped itself at this point.
-  Future<void> _restartAfterListenerFailure(String error) async {
-    _logger.warning('The server listener failed: $error. Restarting server.');
-    await _restartDeadServer();
-  }
-
-  bool _probeInFlight = false;
-
-  /// Restarts the server when it no longer accepts a loopback probe connection, e.g. because iOS invalidated the socket while the app was suspended.
-  Future<void> ensureRunning() async {
-    final current = state;
-    if (current == null || _probeInFlight) {
-      return;
-    }
-
-    _probeInFlight = true;
-    try {
-      final socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        current.port,
-        timeout: const Duration(seconds: 1),
-      );
-      socket.destroy();
-    } catch (e) {
-      _logger.warning('The server did not accept a probe connection: $e. Restarting server.');
-      await _restartDeadServer();
-    } finally {
-      _probeInFlight = false;
-    }
-  }
-
-  /// Restarts the server with its current configuration after its listening socket died.
-  Future<void> _restartDeadServer() async {
-    final current = state;
-    if (current == null) {
-      return;
-    }
-
-    try {
-      await restartServer(
-        alias: current.alias,
-        port: current.port,
-        https: current.https,
-        web: switch (current.web) {
-          // Sessions do not survive a server restart.
-          WebShareDownload(:final state, :final pin) => WebShareDownload(
-            state: state.copyWith(sessions: {}),
-            pin: pin,
-          ),
-          final other => other,
-        },
-      );
-    } catch (e) {
-      _logger.severe('Failed to restart the server after its listener failed', e);
+        _logger.warning('The server listener failed: ${event.error}. Retrying.');
+        gate.update(retry: true);
     }
   }
 

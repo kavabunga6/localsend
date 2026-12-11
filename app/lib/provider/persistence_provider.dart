@@ -57,6 +57,7 @@ const _receiveHistory = 'ls_receive_history';
 
 // Favorites
 const _favorites = 'ls_favorites';
+const _verifiedSenders = 'receive_verified_mtls_v1';
 
 // App Window Offset and Size info
 const _windowOffsetX = 'ls_window_offset_x';
@@ -264,6 +265,13 @@ class PersistenceService {
     final historyRaw = entries.map((entry) => jsonEncode(entry.toJson())).toList();
     await _prefs.setStringList(_receiveHistory, historyRaw);
   }
+
+  // Do not migrate legacy favorites or blanket quick-save into this trust list.
+  // Changing the local identity also invalidates the previously compared pairs.
+  String get _trustKey => '${_verifiedSenders}_${getSecurityContext().certificateHash}';
+  List<String> get verifiedSenders => _prefs.getStringList(_trustKey) ?? const [];
+  Future<bool> verifySender(String fingerprint) => _prefs.setStringList(_trustKey, {...verifiedSenders, fingerprint}.toList());
+  Future<bool> clearVerifiedSenders() => _prefs.remove(_trustKey);
 
   List<FavoriteDevice> getFavorites() {
     final favoritesRaw = _prefs.getStringList(_favorites) ?? [];

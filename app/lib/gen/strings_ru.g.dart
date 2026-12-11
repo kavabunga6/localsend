@@ -188,7 +188,7 @@ class _Translations$receiveTab$ru extends Translations$receiveTab$en {
 
   // Translations
   @override
-  String get title => 'Получить';
+  String get title => 'Приём';
   @override
   late final _Translations$receiveTab$infoBox$ru infoBox = _Translations$receiveTab$infoBox$ru._(_root);
   @override

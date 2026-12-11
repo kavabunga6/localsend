@@ -261,7 +261,7 @@ pub async fn start_discovery(
     let (event_tx, event_rx) = mpsc::channel::<DiscoveryEvent>(16);
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
 
-    let handle = localsend::discovery::start(
+    let handle = localsend::discovery::start_receive_scoped(
         DiscoveryConfig {
             group,
             // Hardcoded for now; becomes a parameter once the app exposes it.
@@ -289,8 +289,9 @@ pub async fn start_discovery(
             event_tx: Some(event_tx),
         },
         stop_rx,
+        super::server::RECEIVE_PORT.clone(),
     )
-    .await;
+    .await?;
 
     let instance = Arc::new(DiscoveryInstance {
         handle,

@@ -27,6 +27,26 @@ class NearbyDevicesService extends ReduxNotifier<NearbyDevicesState> {
   final IsolateController _isolateController;
   final FavoritesService _favoriteService;
   final DiscoveryLogger _discoveryLogger;
+  final _expiry = <String, Timer>{};
+
+  // Three missed 2-second announcements plus scheduling slack. This only
+  // removes a stale card; the listener shuts down as soon as Receive closes.
+  void seen(String fingerprint) {
+    _expiry.remove(fingerprint)?.cancel();
+    _expiry[fingerprint] = Timer(const Duration(seconds: 7), () {
+      _expiry.remove(fingerprint);
+      redux.dispatch(_ExpireReceiver(fingerprint));
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final timer in _expiry.values) {
+      timer.cancel();
+    }
+    _expiry.clear();
+    super.dispose();
+  }
 
   NearbyDevicesService({
     required IsolateController isolateController,
@@ -45,6 +65,23 @@ class NearbyDevicesService extends ReduxNotifier<NearbyDevicesState> {
   );
 }
 
+class _ExpireReceiver extends ReduxAction<NearbyDevicesService, NearbyDevicesState> {
+  final String fingerprint;
+
+  _ExpireReceiver(this.fingerprint);
+
+  @override
+  NearbyDevicesState reduce() {
+    if (!state.devices.containsKey(fingerprint)) return state;
+    return state.copyWith(devices: {...state.devices}..remove(fingerprint));
+  }
+}
+
+bool isReachableReceiver(Device device) {
+  return device.https && device.ip != null && device.fingerprint.isNotEmpty &&
+      device.channels.whereType<HttpChannel>().any((channel) => channel.https && channel.outbound == ChannelOutbound.reachable);
+}
+
 /// Starts the discovery (which binds the UDP port) and registers every
 /// confirmed device: answered announcements, scan results and devices fed in
 /// via [IsolateDiscoveryObserveInboundAction] all arrive on this one stream.
@@ -61,6 +98,8 @@ class StartDiscoveryListener extends AsyncReduxAction<NearbyDevicesService, Near
     await for (final event in stream) {
       switch (event) {
         case DiscoveryDeviceEvent(:final device):
+          if (isReachableReceiver(device)) notifier.seen(device.fingerprint);
+          if (state.devices[device.fingerprint] == device) continue;
           await dispatchAsync(RegisterDeviceAction(device));
           notifier._discoveryLogger.addLog('[DISCOVER] ${device.alias} (${device.ip}, model: ${device.deviceModel})');
         case DiscoveryUnreachableEvent(:final device, :final error):
@@ -98,7 +137,7 @@ class RegisterDeviceAction extends AsyncReduxAction<NearbyDevicesService, Nearby
     assert(device.ip?.isNotEmpty ?? false, 'IP must not be empty');
 
     final favoriteDevice = notifier._favoriteService.state.firstWhereOrNull((e) => e.fingerprint == device.fingerprint);
-    if (favoriteDevice != null && !favoriteDevice.customAlias) {
+    if (favoriteDevice != null && !favoriteDevice.customAlias && favoriteDevice.alias != device.alias) {
       // Update existing favorite with new alias
       await external(notifier._favoriteService).dispatchAsync(UpdateFavoriteAction(favoriteDevice.copyWith(alias: device.alias)));
     } else {

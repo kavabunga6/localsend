@@ -41,7 +41,7 @@
     "noItemInClipboard": "Буфер обмена пуст."
   },
   "receiveTab": {
-    "title": "Получить",
+    "title": "Приём",
     "infoBox": {
       "ip": "IP:",
       "port": "Порт:",
