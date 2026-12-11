@@ -14,6 +14,7 @@ Future<void> _handleFileUpload({
   required FileDto file,
   required void Function(HttpServerEvent event) emit,
 }) async {
+  final server = ref.read(httpServerProvider).uploadServer;
   final config = session.config;
   final desiredName = config.fileNameMap[fileId]!;
   final dartFile = file.toDart();
@@ -36,8 +37,7 @@ Future<void> _handleFileUpload({
 
   final FileSaveTarget target;
   try {
-    // A previous attempt at this file already picked a destination, which this
-    // attempt overwrites instead of creating a numbered version.
+    // A checksum retry reuses this file ID’s original reservation.
     final previous = session.targets[fileId];
     target = previous != null
         ? await reopenFileSaveTarget(previous)
@@ -47,16 +47,17 @@ Future<void> _handleFileUpload({
             fileName: desiredName,
             saveToGallery: shouldSaveToGallery,
             createdDirectories: session.createdDirectories,
+            reservedPaths: session.reservedPaths,
             androidSdkInt: config.androidSdkInt,
           );
     session.targets[fileId] = target;
-  } catch (e, st) {
-    _logger.severe('Failed to prepare save target', e, st);
+  } catch (e) {
+    _logger.severe('Failed to prepare save target');
 
     // The Rust server is still waiting for the target; failing it ends the
     // sender's request which would otherwise hang forever.
     try {
-      await ref.read(httpServerProvider).failFileUpload(sessionId: sessionId, fileId: fileId);
+      await server.failFileUpload(sessionId: sessionId, fileId: fileId);
     } catch (e) {
       _logger.warning('Could not fail the pending file upload', e);
     }
@@ -67,15 +68,13 @@ Future<void> _handleFileUpload({
 
   try {
     // The Rust server writes the file and reports the progress.
-    final progressStream = ref
-        .read(httpServerProvider)
-        .respondFileUpload(
-          sessionId: sessionId,
-          fileId: fileId,
-          path: target.path,
-          fileDescriptor: target.fileDescriptor,
-          fileSize: dartFile.size,
-        );
+    final progressStream = server.respondFileUpload(
+      sessionId: sessionId,
+      fileId: fileId,
+      path: target.path,
+      fileDescriptor: target.fileDescriptor,
+      fileSize: BigInt.from(dartFile.size),
+    );
     await for (final progress in progressStream) {
       emit(
         HttpServerFileUploadProgressEvent(
@@ -85,10 +84,9 @@ Future<void> _handleFileUpload({
         ),
       );
     }
-  } catch (e, st) {
-    // The incomplete file is kept: a retry of this file overwrites it, and
-    // otherwise it stays behind as the partial file of a failed transfer.
-    _logger.severe('Failed to save file', e, st);
+  } catch (e) {
+    // Rust drops failed path uploads. SAF document cleanup is provider-specific.
+    _logger.severe('Failed to save file');
     emitFailed(e);
     return;
   }
@@ -125,8 +123,8 @@ Future<void> _handleFileUpload({
         error: null,
       ),
     );
-  } catch (e, st) {
-    _logger.severe('Failed to post-process file', e, st);
+  } catch (e) {
+    _logger.severe('Failed to post-process file');
     emitFailed(e);
   }
 }

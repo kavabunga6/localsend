@@ -1,3 +1,4 @@
+use super::staged_upload::StagedUpload;
 use crate::crypto;
 use bytes::Bytes;
 use http_body_util::BodyExt;
@@ -36,7 +37,7 @@ pub enum FileUploadTarget {
         result_rx: oneshot::Receiver<Result<(), String>>,
     },
 
-    /// The server writes the file to this path (created or truncated)
+    /// The server publishes the verified file to a new path without replacing existing files
     /// and reports the result on `result_tx`.
     ///
     /// Timestamps provided in the sender's file metadata are applied to the
@@ -63,7 +64,7 @@ pub enum FileUploadTarget {
     Fd {
         /// The raw file descriptor to write the file to.
         /// Ownership is transferred; the descriptor is closed after writing.
-        fd: std::os::fd::RawFd,
+        fd: std::os::fd::OwnedFd,
 
         /// Channel on which the server reports whether the file was saved
         /// successfully, including the checksum verification if one was given.
@@ -116,6 +117,7 @@ pub(crate) async fn save_req_to_target(
     // For [FileUploadTarget::Path] and [FileUploadTarget::Fd], the application's
     // result channel is answered by this function once the complete outcome
     // (including the checksum verification) is known.
+    let mut staged = None;
     let (binary_tx, result_rx, app_result_tx) = match target {
         FileUploadTarget::Stream {
             binary_tx,
@@ -126,12 +128,15 @@ pub(crate) async fn save_req_to_target(
             result_tx,
             progress_tx,
         } => {
+            let Ok(Ok((upload, file))) =
+                tokio::task::spawn_blocking(move || StagedUpload::create(path)).await
+            else {
+                let _ = result_tx.send(Err("Cannot create receive file".to_owned()));
+                return SaveResult::Failed;
+            };
+            staged = Some(upload);
             let (binary_tx, result_rx) = spawn_file_writer(
-                async move {
-                    tokio::fs::File::create(&path)
-                        .await
-                        .map_err(|e| format!("Failed to create {}: {e}", path.display()))
-                },
+                async move { Ok(tokio::fs::File::from_std(file)) },
                 file_size,
                 progress_tx,
                 timestamps,
@@ -145,14 +150,7 @@ pub(crate) async fn save_req_to_target(
             progress_tx,
         } => {
             let (binary_tx, result_rx) = spawn_file_writer(
-                async move {
-                    use std::os::fd::FromRawFd;
-
-                    // SAFETY: the descriptor is owned by this transfer; wrapping it in
-                    // a File transfers that ownership so it is closed once writing finishes.
-                    let std_file = unsafe { std::fs::File::from_raw_fd(fd) };
-                    Ok(tokio::fs::File::from_std(std_file))
-                },
+                async move { Ok(tokio::fs::File::from_std(std::fs::File::from(fd))) },
                 file_size,
                 progress_tx,
                 timestamps,
@@ -225,7 +223,7 @@ pub(crate) async fn save_req_to_target(
         if let (Some(hasher), Some(expected)) = (hasher, expected_sha256) {
             let actual = crypto::hash::to_hex(&hasher.finalize());
             if !actual.eq_ignore_ascii_case(expected) {
-                tracing::warn!("Checksum mismatch: expected {expected}, got {actual}");
+                tracing::warn!("Upload checksum mismatch");
                 break 'outcome (
                     SaveResult::HashMismatch,
                     Some("Checksum mismatch".to_string()),
@@ -233,9 +231,22 @@ pub(crate) async fn save_req_to_target(
             }
         }
 
+        if let Some(upload) = staged.take() {
+            if !matches!(
+                tokio::task::spawn_blocking(move || upload.publish()).await,
+                Ok(Ok(()))
+            ) {
+                break 'outcome (
+                    SaveResult::Failed,
+                    Some("Cannot publish received file without overwriting".to_owned()),
+                );
+            }
+        }
+
         (SaveResult::Success, None)
     };
 
+    drop(staged); // clean failed attempts before notifying the caller
     if let Some(app_result_tx) = app_result_tx {
         let _ = app_result_tx.send(match error {
             None => Ok(()),
@@ -319,7 +330,7 @@ async fn write_file_from_receiver(
     }
 
     // Drops content beyond the file that was just written, in case the target
-    // pointed at a longer, pre-existing file: opening truncates for paths and
+    // pointed at a longer, pre-existing file: paths are new, and
     // for descriptors opened with the SAF "wt" mode, but a document provider is
     // free to ignore that mode. Retries of the same upload are covered by the
     // exact size check above either way.

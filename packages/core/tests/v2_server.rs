@@ -645,6 +645,9 @@ async fn test_upload_retry_reuses_the_same_path() {
     )
     .await;
     assert_status(result, 422);
+    let mut failed_entries = tokio::fs::read_dir(&save_dir).await.unwrap();
+    assert!(failed_entries.next_entry().await.unwrap().is_none());
+
 
     upload_bytes(
         &client,
@@ -657,7 +660,7 @@ async fn test_upload_retry_reuses_the_same_path() {
     .await
     .unwrap();
 
-    // The corrupted attempt has been overwritten, not kept as a second file.
+    // The failed attempt was discarded before publishing the replacement.
     let mut entries = tokio::fs::read_dir(&save_dir).await.unwrap();
     let mut file_names = Vec::new();
     while let Some(entry) = entries.next_entry().await.unwrap() {

@@ -60,6 +60,5 @@ void showReceiveRequest(ServerUtils server, String sessionId, List<FileDto> file
 
   server.ref.notifier(selectedReceivingFilesProvider).setFiles(files);
 
-  // ignore: unawaited_futures
-  Routerino.context.push(() => ReceivePage(receiveProvider));
+  unawaited(Routerino.context.push(() => ReceivePage(receiveProvider)));
 }

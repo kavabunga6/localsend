@@ -12,10 +12,12 @@ import 'package:refena_flutter/refena_flutter.dart';
 import '../mocks.mocks.dart';
 
 class _WindowServer extends ServerService {
-  _WindowServer(this.gate);
+  _WindowServer(this._gate);
+
+  final ReceiveGate _gate;
 
   @override
-  final ReceiveGate gate;
+  ReceiveGate get gate => _gate;
 }
 
 void main() {

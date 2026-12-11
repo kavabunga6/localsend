@@ -548,15 +548,6 @@ impl RsHttpServer {
         file_size: u64,
     ) {
         let result = async {
-            let Some(target_tx) = self
-                .pending_uploads
-                .lock()
-                .await
-                .remove(&(session_id, file_id))
-            else {
-                return Err(anyhow::anyhow!("No pending file upload for this file"));
-            };
-
             let (progress_tx, mut progress_rx) = mpsc::channel::<u64>(16);
             let progress_sink = sink.clone();
             tokio::spawn(async move {
@@ -583,6 +574,15 @@ impl RsHttpServer {
 
             let (result_tx, result_rx) = oneshot::channel::<Result<(), String>>();
             let target = resolve_upload_target(path, file_descriptor, result_tx, progress_tx)?;
+
+            let Some(target_tx) = self
+                .pending_uploads
+                .lock()
+                .await
+                .remove(&(session_id, file_id))
+            else {
+                return Err(anyhow::anyhow!("No pending file upload for this file"));
+            };
 
             target_tx
                 .send(target)
@@ -737,8 +737,14 @@ fn resolve_upload_target(
         (None, Some(file_descriptor)) => {
             #[cfg(target_os = "android")]
             {
+                use std::os::fd::{FromRawFd, OwnedFd};
+                anyhow::ensure!(file_descriptor >= 0, "Invalid upload descriptor");
+                // SAFETY: Android transfers ownership using detachFd. Adopt
+                // immediately, before any await or pending-request lookup;
+                // stale requests and dropped responders then close it too.
+                let fd = unsafe { OwnedFd::from_raw_fd(file_descriptor) };
                 Ok(FileUploadTarget::Fd {
-                    fd: file_descriptor,
+                    fd,
                     result_tx,
                     progress_tx: Some(progress_tx),
                 })

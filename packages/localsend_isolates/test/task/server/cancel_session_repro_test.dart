@@ -247,6 +247,7 @@ void main() {
     // The aborted uploads must fail via the progress stream
     // (not as uncaught async errors, which would kill the server isolate).
     expect(uploadErrors, isNotEmpty);
+    expect(await tempDir.list().toList(), isEmpty);
 
     // Session B: this returned 500 before the fix.
     final (statusB, bodyB) = await prepareUpload(['file-b'], size: 1024).timeout(

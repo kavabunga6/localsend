@@ -367,6 +367,7 @@ class _ReceiveSession {
   /// Directories already created inside the destination, shared across all
   /// files of the session.
   final Set<String> createdDirectories = {};
+  final Set<String> reservedPaths = {};
 
   /// One queue per file ID, so that uploads of the same file do not overlap.
   ///
@@ -376,8 +377,7 @@ class _ReceiveSession {
 
   /// The destination of each file of this session, by file ID.
   ///
-  /// Remembered so that another attempt at the same file overwrites it instead
-  /// of being saved next to it under a numbered name.
+  /// Keep the name reserved across checksum retries.
   final Map<String, FileSaveTarget> targets = {};
 
   _ReceiveSession(this.config);

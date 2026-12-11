@@ -46,6 +46,7 @@ Future<FileSaveTarget> prepareFileSaveTarget({
   required String fileName,
   required bool saveToGallery,
   required Set<String> createdDirectories,
+  required Set<String> reservedPaths,
   int? androidSdkInt,
 }) async {
   final parentDirectory = saveToGallery ? cacheDirectory : destinationDirectory;
@@ -54,6 +55,7 @@ Future<FileSaveTarget> prepareFileSaveTarget({
     parentDirectory: parentDirectory,
     fileName: fileName,
     createdDirectories: createdDirectories,
+    reservedPaths: reservedPaths,
   );
 
   // When saveToGallery is enabled, the cache directory is used so SAF is not needed
@@ -93,12 +95,12 @@ Future<FileSaveTarget> prepareFileSaveTarget({
 /// Prepares [target] for another attempt at the same file, e.g. after the
 /// previous attempt was rejected because of a checksum mismatch.
 ///
-/// The destination is kept, so the file is overwritten instead of being
-/// created a second time under a numbered name.
+/// Reuse the reserved name. Direct writes publish a fresh file only after
+/// verification. SAF providers instead reopen their own document.
 Future<FileSaveTarget> reopenFileSaveTarget(FileSaveTarget target) async {
   final path = target.path;
   if (path != null) {
-    // The server opens (and truncates) the path itself.
+    // The server discarded the previous attempt, not the reservation.
     return target;
   }
 
@@ -198,6 +200,7 @@ Future<(String, String?, String)> digestFilePathAndPrepareDirectory({
   required String parentDirectory,
   required String fileName,
   required Set<String> createdDirectories,
+  Set<String>? reservedPaths,
 }) async {
   final components = sanitizeRelativeName(fileName);
   fileName = components.join('/');
@@ -237,14 +240,27 @@ Future<(String, String?, String)> digestFilePathAndPrepareDirectory({
   // or is on a drive that is no longer mounted. This also creates the
   // sub-directories of a folder transfer. Errors are propagated so that the
   // caller fails the upload instead of writing to a path that cannot be opened.
-  Directory(dir).createSync(recursive: true);
+  Directory(parentDirectory).createSync(recursive: true);
+  var current = parentDirectory;
+  for (final part in components.take(components.length - 1)) {
+    current = p.join(current, part);
+    // Do not descend into an existing link/junction under the user-selected
+    // root. Check each segment before creating the next directory.
+    if (FileSystemEntity.typeSync(current, followLinks: false) == FileSystemEntityType.link) {
+      throw 'Path traversal detected';
+    }
+    Directory(current).createSync();
+  }
 
   String destinationPath;
   int counter = 1;
   do {
     destinationPath = counter == 1 ? p.join(dir, actualFileName) : p.join(dir, actualFileName.withCount(counter));
     counter++;
-  } while (await FileSystemEntity.type(destinationPath, followLinks: false) != FileSystemEntityType.notFound);
+  } while (await FileSystemEntity.type(destinationPath, followLinks: false) != FileSystemEntityType.notFound ||
+      // While another file is still staged there is no final file to see.
+      // Reserve synchronously after the last await to cover parallel offers.
+      reservedPaths?.add(Platform.isWindows || Platform.isMacOS ? destinationPath.toLowerCase() : destinationPath) == false);
   return (destinationPath, null, p.basename(destinationPath));
 }
 
