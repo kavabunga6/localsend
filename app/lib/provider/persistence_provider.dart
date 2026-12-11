@@ -11,7 +11,8 @@ import 'package:localsend_app/model/persistence/quick_save_mode.dart';
 import 'package:localsend_app/model/persistence/receive_history_entry.dart';
 import 'package:localsend_app/model/send_mode.dart';
 import 'package:localsend_app/provider/window_dimensions_provider.dart';
-import 'package:localsend_app/util/alias_generator.dart';
+import 'package:localsend_app/util/device_alias.dart';
+import 'package:localsend_app/util/native/device_info_helper.dart';
 import 'package:localsend_app/util/native/autostart_helper.dart';
 import 'package:localsend_app/util/native/context_menu_helper.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
@@ -107,7 +108,9 @@ class PersistenceService {
   final SharedPreferences _prefs;
   final bool isFirstAppStart;
 
-  PersistenceService._(this._prefs, this.isFirstAppStart);
+  final String? _systemDeviceName;
+
+  PersistenceService._(this._prefs, this.isFirstAppStart, this._systemDeviceName);
 
   static Future<PersistenceService> initialize({
     required bool supportsDynamicColors,
@@ -158,7 +161,7 @@ class PersistenceService {
       }
     }
 
-    // Locale configuration upon persistence initialisation to prevent unlocalised Alias generation
+    // Initialize locale from the stored preference or the OS.
     final persistedLocale = prefs.getString(_localeKey);
     if (persistedLocale == null) {
       await LocaleSettings.useDeviceLocale();
@@ -168,10 +171,6 @@ class PersistenceService {
 
     if (prefs.getString(_showToken) == null) {
       await prefs.setString(_showToken, const Uuid().v4());
-    }
-
-    if (prefs.getString(_aliasKey) == null) {
-      await prefs.setString(_aliasKey, generateRandomAlias());
     }
 
     if (prefs.getString(_securityContext) == null) {
@@ -207,7 +206,7 @@ class PersistenceService {
       await prefs.remove(launchMinimizedLegacyKey);
     }
 
-    return PersistenceService._(prefs, isFirstAppStart);
+    return PersistenceService._(prefs, isFirstAppStart, await getDeviceName());
   }
 
   static Future<void> _initColorSetting(SharedPreferences prefs, bool supportsDynamicColors) async {
@@ -287,12 +286,27 @@ class PersistenceService {
     return _prefs.getString(_showToken)!;
   }
 
-  String getAlias() {
-    return _prefs.getString(_aliasKey) ?? generateRandomAlias();
-  }
+  String getSystemAlias() => resolveDeviceAlias(
+    systemName: _systemDeviceName,
+    platformName: switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'Android',
+      TargetPlatform.iOS => 'iOS',
+      TargetPlatform.macOS => 'Mac',
+      TargetPlatform.windows => 'Windows',
+      TargetPlatform.linux => 'Linux',
+      TargetPlatform.fuchsia => 'Fuchsia',
+    },
+  );
 
-  Future<void> setAlias(String alias) async {
-    await _prefs.setString(_aliasKey, alias);
+  String getAlias() => normalizeDeviceAlias(_prefs.getString(_aliasKey)) ?? getSystemAlias();
+
+  Future<void> setAlias(String? alias) async {
+    final cleaned = normalizeDeviceAlias(alias);
+    if (cleaned == null) {
+      await _prefs.remove(_aliasKey);
+    } else {
+      await _prefs.setString(_aliasKey, cleaned);
+    }
   }
 
   ThemeMode getTheme() {

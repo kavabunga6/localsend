@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:localsend_app/util/device_alias.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/model/device_info_result.dart';
 import 'package:logging/logging.dart';
@@ -69,27 +70,30 @@ Future<DeviceInfoResult> getDeviceInfo() async {
 }
 
 Future<String?> getDeviceName() async {
-  if (defaultTargetPlatform == TargetPlatform.android) {
-    try {
-      final info = await DeviceInfoPlugin().androidInfo;
-      final name = info.name.trim();
-      if (name.isNotEmpty) {
-        return name;
-      }
-      final model = info.model.trim();
-      return model.isEmpty ? null : model;
-    } catch (e, stackTrace) {
-      _logger.warning('Could not get Android device name', e, stackTrace);
-      return null;
+  if (kIsWeb) return null;
+
+  try {
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+        final info = await DeviceInfoPlugin().androidInfo;
+        return normalizeDeviceAlias(info.name) ?? normalizeDeviceAlias(info.model);
+      case TargetPlatform.macOS:
+        final info = await DeviceInfoPlugin().macOsInfo;
+        return normalizeDeviceAlias(info.computerName) ?? normalizeDeviceAlias(Platform.localHostname);
+      case TargetPlatform.windows:
+        final info = await DeviceInfoPlugin().windowsInfo;
+        return normalizeDeviceAlias(info.computerName) ?? normalizeDeviceAlias(Platform.localHostname);
+      case TargetPlatform.linux:
+        return normalizeDeviceAlias(Platform.localHostname);
+      case TargetPlatform.iOS:
+      case TargetPlatform.fuchsia:
+        return null;
     }
+  } catch (e) {
+    // Failure is not fatal: the locale-independent platform label is used.
+    _logger.fine('System device name unavailable: ${e.runtimeType}');
+    return null;
   }
-
-  if (defaultTargetPlatform == TargetPlatform.macOS) {
-    final result = await Process.run('scutil', ['--get', 'ComputerName']);
-    return result.stdout.toString().trim();
-  }
-
-  return Platform.localHostname;
 }
 
 extension on BrowserName {
