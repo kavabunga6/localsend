@@ -90,10 +90,10 @@ class SettingsService extends PureNotifier<SettingsState> {
     advancedSettings: _persistence.getAdvancedSettingsEnabled(),
   );
 
-  Future<void> setAlias(String alias) async {
+  Future<void> setAlias(String? alias) async {
     await _persistence.setAlias(alias);
     state = state.copyWith(
-      alias: alias,
+      alias: _persistence.getAlias(),
     );
     _syncNetwork?.call(state);
   }

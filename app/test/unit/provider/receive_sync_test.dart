@@ -15,8 +15,15 @@ import 'package:refena_flutter/refena_flutter.dart';
 import '../../mocks.mocks.dart';
 
 class _ReceivePreferences extends MockPersistenceService {
+  String _alias = 'Receive test';
+
   @override
-  String getAlias() => 'Receive test';
+  String getAlias() => _alias;
+
+  @override
+  Future<void> setAlias(String? alias) async {
+    _alias = alias ?? 'Receive test';
+  }
 
   @override
   int getPort() => 53317;
