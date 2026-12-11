@@ -75,15 +75,32 @@ jobs:
           py=python3
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
           "$py" support/scripts/build_receive_desktop.py "$PLATFORM" --out release-out --version-name "$VERSION_NAME"
-      - name: Select Java and provision Android SDK
+      - name: Select Java 21
         if: matrix.platform == 'android'
         shell: bash
         run: |
+          test -x "$JAVA_HOME_21_X64/bin/java"
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - name: Install Android SDK packages
+        if: matrix.platform == 'android'
+        uses: android-actions/setup-android@138b5fb1cf087fdb4c5f3c621466fe304d0cf2e3 # v4.0.3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
+      - name: Select the bundled NDK and check tools
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ndk="$sdk_root/ndk/28.2.13676358"
+          test -x "$sdk_root/build-tools/36.0.0/apksigner"
+          test -d "$ndk"
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+            echo "ANDROID_NDK_HOME=$ndk"
+            echo "ANDROID_NDK_ROOT=$ndk"
+          } >> "$GITHUB_ENV"
       - name: Build and verify Android APKs
         if: matrix.platform == 'android'
         shell: bash

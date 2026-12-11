@@ -97,7 +97,14 @@ def prepare_mac(base):
 def desktop(base, target, out, version_name):
     flutter=shutil.which('flutter')
     require(flutter and shutil.which('cargo') and shutil.which('rustup'), 'Flutter and Rust are required.')
-    version=json.loads(run(base,flutter,'--version','--machine',capture=True))
+    # A fresh checkout emits SDK/bootstrap progress before machine-readable
+    # output. Bootstrap once without parsing, then verify the exact revision.
+    run(base,flutter,'--version')
+    machine=run(base,flutter,'--version','--machine',capture=True)
+    lines=machine.splitlines()
+    start=next((i for i,line in enumerate(lines) if line.lstrip().startswith('{')),None)
+    require(start is not None, 'Flutter did not emit machine-readable version data.')
+    version,_=json.JSONDecoder().raw_decode('\n'.join(lines[start:]).lstrip())
     require(version.get('frameworkRevision')==REV, 'Use Flutter '+FLUTTER+' at commit '+REV)
     run(base,'rustc','--version')
     if target=='macos':
