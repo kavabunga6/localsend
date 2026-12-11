@@ -10,6 +10,7 @@ import 'package:localsend_app/model/persistence/favorite_device.dart';
 import 'package:localsend_app/model/persistence/quick_save_mode.dart';
 import 'package:localsend_app/model/persistence/receive_history_entry.dart';
 import 'package:localsend_app/model/send_mode.dart';
+import 'package:localsend_app/provider/network/server/receive_trust.dart';
 import 'package:localsend_app/provider/window_dimensions_provider.dart';
 import 'package:localsend_app/util/device_alias.dart';
 import 'package:localsend_app/util/native/autostart_helper.dart';
@@ -267,10 +268,16 @@ class PersistenceService {
 
   // Do not migrate legacy favorites or blanket quick-save into this trust list.
   // Changing the local identity also invalidates the previously compared pairs.
-  String get _trustKey => '${_verifiedSenders}_${getSecurityContext().certificateHash}';
-  List<String> get verifiedSenders => _prefs.getStringList(_trustKey) ?? const [];
-  Future<bool> verifySender(String fingerprint) => _prefs.setStringList(_trustKey, {...verifiedSenders, fingerprint}.toList());
-  Future<bool> clearVerifiedSenders() => _prefs.remove(_trustKey);
+  late final _trust = ReceiveTrust(
+    currentKey: () => '${_verifiedSenders}_${getSecurityContext().certificateHash}',
+    read: _prefs.getStringList,
+    write: _prefs.setStringList,
+    remove: _prefs.remove,
+  );
+
+  List<String> get verifiedSenders => _trust.peers;
+  Future<bool> verifySender(String fingerprint) => _trust.verify(fingerprint);
+  Future<bool> clearVerifiedSenders() => _trust.clear();
 
   List<FavoriteDevice> getFavorites() {
     final favoritesRaw = _prefs.getStringList(_favorites) ?? [];

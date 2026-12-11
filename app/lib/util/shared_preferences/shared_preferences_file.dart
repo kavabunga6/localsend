@@ -29,7 +29,7 @@ class SharedPreferencesFile extends SharedPreferencesStorePlatform {
 
   @override
   Future<bool> clear() {
-    _write({});
+    _commit({});
     return Future.value(true);
   }
 
@@ -52,23 +52,26 @@ class SharedPreferencesFile extends SharedPreferencesStorePlatform {
 
   @override
   Future<bool> remove(String key) {
-    _cache.remove(key);
-    _write(_cache);
+    _commit({..._cache}..remove(key));
     return Future.value(true);
   }
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) {
-    _cache[key] = value;
-    _write(_cache);
+    _commit({..._cache, key: value});
     return Future.value(true);
   }
 
-  void _write(Map<String, dynamic> data) {
+  void _commit(Map<String, Object> data) {
+    // A failed trust grant must not be flushed by an unrelated later write.
+    final cache = _cache;
     if (!_file.existsSync()) {
       _file.createSync(recursive: true);
     }
 
     _file.writeAsStringSync((beautify ? _beautyEncoder : _encoder).convert(data));
+    cache
+      ..clear()
+      ..addAll(data);
   }
 }
