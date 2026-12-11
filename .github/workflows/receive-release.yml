@@ -1,173 +1,43 @@
-name: Receive Tab release
+name: Rebuild Universal macOS 1.19.4
 
 on:
-  push:
-    tags: ['receive-v*']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: receive-release-${{ github.ref }}
+  group: receive-macos-fallback-1.19.4
   cancel-in-progress: false
 
 jobs:
-  verify:
+  macos:
     if: github.repository == 'kavabunga6/localsend'
-    uses: ./.github/workflows/ci.yml
-
-  build:
-    needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2022
-            platform: windows
-          - runner: macos-15
-            platform: macos
-          - runner: ubuntu-24.04
-            platform: android
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    runs-on: macos-15-intel
+    timeout-minutes: 50
     env:
-      PLATFORM: ${{ matrix.platform }}
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
       DART_SUPPRESS_ANALYTICS: 'true'
       COCOAPODS_DISABLE_STATS: 'true'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: refs/tags/receive-v1.19.4
           persist-credentials: false
-      - name: Validate release version
+      - name: Verify the source tag and install pinned tools
         shell: bash
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" =~ ^receive-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
-            version="${BASH_REMATCH[1]}"
-          else
-            version="$(sed -n 's/^version: \([0-9][0-9.]*\)+.*/\1/p' app/pubspec.yaml)"
-            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          fi
-          echo "VERSION_NAME=$version" >> "$GITHUB_ENV"
-      - name: Install pinned Flutter and Rust
-        shell: bash
-        run: |
-          git config --global core.longpaths true
+          test "$(git rev-parse HEAD)" = '9e288b59b7e1ab03c86197e660baf7a661df9842'
           git clone --quiet --depth 1 --branch 3.41.9 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = '00b0c91f06209d9e4a41f71b7a512d6eb3b9c694'
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            cygpath -w "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-          else
-            echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-          fi
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           rustup toolchain install --profile minimal
-          if [[ "$PLATFORM" == macos ]]; then
-            rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          elif [[ "$PLATFORM" == android ]]; then
-            rustup target add aarch64-linux-android x86_64-linux-android
-          fi
-      - name: Build portable Windows or universal macOS package
-        if: matrix.platform != 'android'
-        shell: bash
-        run: |
-          py=python3
-          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
-          "$py" support/scripts/build_receive_desktop.py "$PLATFORM" --out release-out --version-name "$VERSION_NAME"
-      - name: Select Java 21
-        if: matrix.platform == 'android'
-        shell: bash
-        run: |
-          test -x "$JAVA_HOME_21_X64/bin/java"
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
-      - name: Install Android SDK packages
-        if: matrix.platform == 'android'
-        uses: android-actions/setup-android@138b5fb1cf087fdb4c5f3c621466fe304d0cf2e3 # v4.0.3
-        with:
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
-      - name: Select the bundled NDK and check tools
-        if: matrix.platform == 'android'
-        shell: bash
-        run: |
-          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          ndk="$sdk_root/ndk/28.2.13676358"
-          test -x "$sdk_root/build-tools/36.0.0/apksigner"
-          test -d "$ndk"
-          {
-            echo "ANDROID_HOME=$sdk_root"
-            echo "ANDROID_SDK_ROOT=$sdk_root"
-            echo "ANDROID_NDK_HOME=$ndk"
-            echo "ANDROID_NDK_ROOT=$ndk"
-          } >> "$GITHUB_ENV"
-      - name: Build and verify Android APKs
-        if: matrix.platform == 'android'
-        shell: bash
-        env:
-          ANDROID_KEYSTORE: ${{ secrets.RECEIVE_ANDROID_KEYSTORE_B64 }}
-          ANDROID_KEY_PROPERTIES: ${{ secrets.RECEIVE_ANDROID_KEY_PROPERTIES_B64 }}
-        run: |
-          umask 077
-          signed=false
-          if [[ -n "$ANDROID_KEYSTORE" || -n "$ANDROID_KEY_PROPERTIES" ]]; then
-            [[ -n "$ANDROID_KEYSTORE" && -n "$ANDROID_KEY_PROPERTIES" ]]
-            printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > app/android/app/receive-release.jks
-            printf '%s' "$ANDROID_KEY_PROPERTIES" | base64 --decode > app/android/key.properties
-            printf '\nstoreFile=receive-release.jks\n' >> app/android/key.properties
-            trap 'rm -f app/android/app/receive-release.jks app/android/key.properties' EXIT
-            signed=true
-          fi
-          unset ANDROID_KEYSTORE ANDROID_KEY_PROPERTIES
-          flutter pub get --enforce-lockfile
-          (cd app && flutter build apk --release --no-pub --split-per-abi --target-platform android-arm64,android-x64 --build-name "$VERSION_NAME")
-          mkdir -p release-out
-          for abi in arm64-v8a x86_64; do
-            src="app/build/app/outputs/flutter-apk/app-$abi-release.apk"
-            test -s "$src"
-            name="ReceiveTab-$VERSION_NAME-android-$abi"
-            if [[ "$signed" == true ]]; then
-              "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$src"
-            else
-              if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$src" >/dev/null 2>&1; then
-                echo 'Unexpected signature without fork release keys' >&2
-                exit 1
-              fi
-              name="$name-unsigned"
-            fi
-            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$src"
-            cp "$src" "release-out/$name.apk"
-          done
-          (cd release-out && sha256sum -- *.apk > Android-SHA256SUMS.txt)
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Package from the tagged checkout
+        run: python3 support/scripts/build_receive_desktop.py macos --out release-out --version-name 1.19.4
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: receive-tab-${{ matrix.platform }}
+          name: receive-tab-macos
           path: release-out/*
           if-no-files-found: error
           retention-days: 7
-
-  draft:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: receive-tab-*
-          path: release-out
-          merge-multiple: true
-      - name: Create or refresh the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [[ "$GITHUB_REF_NAME" =~ ^receive-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if existing="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
-            test "$existing" = true
-            gh release upload "$GITHUB_REF_NAME" release-out/* --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$GITHUB_REF_NAME" release-out/* --verify-tag --draft --repo "$GITHUB_REPOSITORY" \
-              --title "Receive Tab ${GITHUB_REF_NAME#receive-v}" \
-              --notes 'Independent LocalSend fork. Windows portable ZIP is unsigned. macOS is ad-hoc signed, not notarized. Android APKs labeled unsigned need release signing before installation.'
-          fi
