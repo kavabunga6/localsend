@@ -1,5 +1,7 @@
 # Приём только на открытом экране — исходники первой итерации
 
+> Initial engineering notes, retained for context. For current behavior and limitations use the [README](../README.md), [user guide](user-guide.ru.md) and [build notes](builds.md).
+
 Форк [LocalSend 1.19.0](https://github.com/localsend/localsend/tree/v1.19.0). Локальная передача между экземплярами этого клиента, установка на Windows, Mac и Android предусмотрена. Не реализует Apple AirDrop; не использует облачный обмен и не требует отдельного Wi-Fi-драйвера.
 
 ## Что изменено

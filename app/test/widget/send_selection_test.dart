@@ -15,7 +15,9 @@ import 'package:localsend_app/provider/selection/selected_sending_files_provider
 import 'package:localsend_app/widget/dialogs/add_file_dialog.dart';
 import 'package:localsend_app/widget/file_selection_card.dart';
 import 'package:localsend_app/widget/file_thumbnail.dart';
+import 'package:localsend_app/widget/nearby_transfer_surface.dart';
 import 'package:localsend_isolates/isolate.dart';
+import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/model/file_type.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -44,7 +46,14 @@ class _Selection extends SelectedSendingFilesNotifier {
   );
 }
 
-Future<void> _pumpSend(WidgetTester tester, {required int count, double width = 320, double scale = 1}) async {
+Future<void> _pumpSend(
+  WidgetTester tester, {
+  required int count,
+  double width = 320,
+  double scale = 1,
+  List<Device> neighbors = const [],
+  ValueChanged<Device>? onOpen,
+}) async {
   tester.view.physicalSize = Size(width, 640);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -65,12 +74,12 @@ Future<void> _pumpSend(WidgetTester tester, {required int count, double width = 
             sendMode: SendMode.single,
             selectedFiles: ref.watch(selectedSendingFilesProvider),
             localIps: const [],
-            nearbyDevices: const [],
+            nearbyDevices: neighbors,
             favoriteDevices: const [],
             onTapAddress: (_) async {},
             onTapFavorite: (_) async {},
             onTapSendMode: (_, _) async {},
-            onTapDevice: (_, _) async {},
+            onTapDevice: (_, device) async => onOpen?.call(device),
             onTapDeviceMultiSend: (_, _) async {},
           ),
         ),
@@ -89,6 +98,60 @@ Future<void> _pumpSend(WidgetTester tester, {required int count, double width = 
 }
 
 void main() {
+  const neighbor = Device(
+    signalingId: null,
+    ip: '192.0.2.19',
+    version: '2.2',
+    port: 53317,
+    https: true,
+    fingerprint: 'test-recipient',
+    alias: 'Планшет для разработчиков',
+    deviceModel: 'Tablet',
+    deviceType: DeviceType.mobile,
+    download: false,
+    channels: [],
+  );
+
+  testWidgets('a nearby tile chooses the matching recipient at narrow width and large text', (tester) async {
+    Device? opened;
+    await _pumpSend(tester, count: 1, scale: 2, neighbors: [neighbor], onOpen: (device) => opened = device);
+    final tile = find.byType(NearbyDeviceCard);
+    expect(tile, findsOneWidget);
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(neighbor.alias));
+    expect(opened, same(neighbor));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('device info is a distinct action from sending on dark surfaces', (tester) async {
+    var sends = 0;
+    var infos = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 155,
+              child: NearbyDeviceCard(
+                device: neighbor,
+                favorite: true,
+                onOpen: () => sends++,
+                onDetails: () => infos++,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byIcon(Icons.info_outline));
+    await tester.tap(find.text(neighbor.alias));
+    expect(infos, 1);
+    expect(sends, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'Send shows a compact file with a readable type, size and full-name tooltip',
     (tester) async {

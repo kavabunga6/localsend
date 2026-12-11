@@ -5,10 +5,13 @@ class ReceiveStrings {
   final bool _ru;
   ReceiveStrings(BuildContext context) : _ru = Localizations.localeOf(context).languageCode == 'ru';
 
+  String get noDevices => _ru ? 'Пока нет получателей' : 'No receivers nearby';
+  String get openReceive => _ru ? 'Откройте «Приём» на другом устройстве в этой сети.' : 'Open Receive on another device on this network.';
+  String get connectionDetails => _ru ? 'Параметры подключения' : 'Connection details';
   String get waiting => _ru ? 'Приём включён' : 'Ready to receive';
   String get scope => _ru
-      ? 'Приём работает только на этой вкладке в активном окне. При выходе передача прервётся.'
-      : 'Keep this tab and window active. Leaving interrupts the transfer.';
+      ? 'Оставьте вкладку «Приём» открытой. Выход с вкладки прерывает передачу.'
+      : 'Keep the Receive tab open. Leaving it interrupts the transfer.';
   String get pairing => _ru
       ? 'Для автоприёма при первом запросе откройте «Проверка» и сравните значки на обоих устройствах.'
       : 'To enable automatic receipt, open Verify on the first request and compare the icons on both devices.';

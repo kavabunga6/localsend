@@ -17,13 +17,14 @@ import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/native/file_picker.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
+import 'package:localsend_app/util/receive_strings.dart';
 import 'package:localsend_app/widget/big_button.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
 import 'package:localsend_app/widget/dialogs/add_file_dialog.dart';
 import 'package:localsend_app/widget/dialogs/send_mode_help_dialog.dart';
 import 'package:localsend_app/widget/file_selection_card.dart';
 import 'package:localsend_app/widget/list_tile/device_list_tile.dart';
-import 'package:localsend_app/widget/list_tile/device_placeholder_list_tile.dart';
+import 'package:localsend_app/widget/nearby_transfer_surface.dart';
 import 'package:localsend_app/widget/opacity_slideshow.dart';
 import 'package:localsend_app/widget/responsive_builder.dart';
 import 'package:localsend_app/widget/responsive_list_view.dart';
@@ -50,8 +51,15 @@ class SendTab extends StatelessWidget {
         final ref = context.ref;
         return ResponsiveListView(
           padding: EdgeInsets.zero,
+          maxWidth: 850,
           children: [
-            const SizedBox(height: 20),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(_horizontalPadding, 14, _horizontalPadding, 12),
+              child: Text(
+                t.sendTab.title,
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
             if (vm.selectedFiles.isEmpty) ...[
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: _horizontalPadding),
@@ -136,36 +144,68 @@ class SendTab extends StatelessWidget {
               ),
             ),
             if (vm.nearbyDevices.isEmpty)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 10, left: _horizontalPadding, right: _horizontalPadding),
-                child: Opacity(
-                  opacity: 0.3,
-                  child: DevicePlaceholderListTile(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(_horizontalPadding, 6, _horizontalPadding, 4),
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const NearbySignal(active: false, icon: Icons.sensors_rounded, size: 72),
+                      const SizedBox(height: 8),
+                      Text(
+                        ReceiveStrings(context).noDevices,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        ReceiveStrings(context).openReceive,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
                 ),
+              )
+            else if (vm.sendMode == SendMode.multiple)
+              ...vm.nearbyDevices.map((device) {
+                final favorite = vm.favoriteDevices.findDevice(device);
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(_horizontalPadding, 0, _horizontalPadding, 10),
+                  child: _MultiSendDeviceListTile(
+                    device: device,
+                    isFavorite: favorite != null,
+                    nameOverride: favorite?.alias,
+                    vm: vm,
+                  ),
+                );
+              })
+            else
+              ResponsiveWrapView(
+                outerHorizontalPadding: _horizontalPadding,
+                outerVerticalPadding: 4,
+                childPadding: 10,
+                minChildWidth: 135,
+                children: vm.nearbyDevices.map((device) {
+                  final favorite = vm.favoriteDevices.findDevice(device);
+                  return Hero(
+                    tag: 'device-${device.ip}',
+                    child: NearbyDeviceCard(
+                      device: device,
+                      favorite: favorite != null,
+                      nameOverride: favorite?.alias,
+                      onDetails: () async => context.push(() => DeviceDetailsPage(device: device)),
+                      onOpen: () async => vm.onTapDevice(context, device),
+                    ),
+                  );
+                }).toList(),
               ),
-            ...vm.nearbyDevices.map((device) {
-              final favoriteEntry = vm.favoriteDevices.findDevice(device);
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10, left: _horizontalPadding, right: _horizontalPadding),
-                child: Hero(
-                  tag: 'device-${device.ip}',
-                  child: vm.sendMode == SendMode.multiple
-                      ? _MultiSendDeviceListTile(
-                          device: device,
-                          isFavorite: favoriteEntry != null,
-                          nameOverride: favoriteEntry?.alias,
-                          vm: vm,
-                        )
-                      : DeviceListTile(
-                          device: device,
-                          isFavorite: favoriteEntry != null,
-                          nameOverride: favoriteEntry?.alias,
-                          onDetailsTap: () async => await context.push(() => DeviceDetailsPage(device: device)),
-                          onTap: () async => await vm.onTapDevice(context, device),
-                        ),
-                ),
-              );
-            }),
             const SizedBox(height: 10),
             Center(
               child: TextButton(

@@ -1,254 +1,128 @@
 import 'package:flutter/material.dart';
 import 'package:localsend_app/gen/strings.g.dart';
-import 'package:localsend_app/model/state/server/server_state.dart';
-import 'package:localsend_app/pages/home_page.dart';
-import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/receive_history_page.dart';
-import 'package:localsend_app/provider/animation_provider.dart';
 import 'package:localsend_app/provider/local_ip_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/ip_helper.dart';
 import 'package:localsend_app/util/receive_strings.dart';
-import 'package:localsend_app/widget/animations/initial_fade_transition.dart';
-import 'package:localsend_app/widget/column_list_view.dart';
-import 'package:localsend_app/widget/custom_icon_button.dart';
-import 'package:localsend_app/widget/local_send_logo.dart';
-import 'package:localsend_app/widget/responsive_list_view.dart';
-import 'package:localsend_app/widget/rotating_widget.dart';
-import 'package:localsend_isolates/util/sleep.dart';
+import 'package:localsend_app/widget/nearby_transfer_surface.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
-class ReceiveTab extends StatefulWidget {
+class ReceiveTab extends StatelessWidget {
   const ReceiveTab();
-
-  @override
-  State<ReceiveTab> createState() => _ReceiveTabState();
-}
-
-class _ReceiveTabState extends State<ReceiveTab> {
-  /// Whether the advanced network info is shown
-  bool _showAdvanced = false;
-
-  /// Whether the history button is shown
-  /// This extra boolean is needed to delay the animation
-  bool _showHistoryButton = true;
-
-  Future<void> _toggleAdvanced() async {
-    if (_showAdvanced) {
-      setState(() => _showAdvanced = false);
-      await sleepAsync(200);
-      if (mounted) {
-        setState(() => _showHistoryButton = true);
-      }
-    } else {
-      setState(() {
-        _showAdvanced = true;
-        _showHistoryButton = false;
-      });
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final strings = ReceiveStrings(context);
+    final server = context.watch(serverProvider);
     final alias = context.watch(settingsProvider.select((s) => s.alias));
-    final serverState = context.watch(serverProvider);
-    final localIps = context.watch(localIpProvider.select((s) => s.localIps));
+    final ips = context.watch(localIpProvider.select((s) => s.localIps));
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final active = server != null;
 
-    return Stack(
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: ResponsiveListView.defaultMaxWidth),
-            child: Padding(
-              padding: const EdgeInsets.all(30),
-              child: ColumnListView(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(15),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        InitialFadeTransition(
-                          duration: const Duration(milliseconds: 300),
-                          delay: const Duration(milliseconds: 200),
-                          child: Consumer(
-                            builder: (context, ref) {
-                              final animations = ref.watch(animationProvider);
-                              final activeTab = ref.watch(homePageControllerProvider.select((state) => state.currentTab));
-                              return RotatingWidget(
-                                duration: const Duration(seconds: 15),
-                                spinning: serverState != null && animations && activeTab == HomeTab.receive,
-                                child: const LocalSendLogo(withText: false),
-                              );
-                            },
-                          ),
-                        ),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(serverState?.alias ?? alias, style: const TextStyle(fontSize: 48)),
-                        ),
-                        InitialFadeTransition(
-                          duration: const Duration(milliseconds: 300),
-                          delay: const Duration(milliseconds: 500),
-                          child: Text(
-                            serverState == null ? t.general.offline : localIps.map((ip) => '#${ip.visualId}').toSet().join(' '),
-                            style: const TextStyle(fontSize: 24),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ],
-                    ),
+                  Text(t.receiveTab.title, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final gate = context.ref.notifier(serverProvider).gate;
+                      gate.update(history: true);
+                      try {
+                        await context.push(() => const ReceiveHistoryPage());
+                      } finally {
+                        gate.update(history: false);
+                      }
+                    },
+                    icon: const Icon(Icons.history_rounded),
+                    label: Text(t.receiveHistoryPage.title),
                   ),
-                  if (serverState == null)
-                    Center(
-                      child: OutlinedButton.icon(
-                        onPressed: () => context.ref.notifier(serverProvider).gate.update(retry: true),
-                        icon: const Icon(Icons.refresh),
-                        label: Text(strings.retry),
-                      ),
-                    )
-                  else ...[
-                    Text(strings.waiting, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 8),
-                    Text(strings.scope, textAlign: TextAlign.center),
-                  ],
-                  const SizedBox(height: 15),
                 ],
               ),
-            ),
-          ),
-        ),
-        _InfoBox(
-          serverState: serverState,
-          localIps: localIps,
-          showAdvanced: _showAdvanced,
-        ),
-        _CornerButtons(
-          showAdvanced: _showAdvanced,
-          showHistoryButton: _showHistoryButton,
-          toggleAdvanced: _toggleAdvanced,
-        ),
-      ],
-    );
-  }
-}
-
-class _CornerButtons extends StatelessWidget {
-  final bool showAdvanced;
-  final bool showHistoryButton;
-  final Future<void> Function() toggleAdvanced;
-
-  const _CornerButtons({
-    required this.showAdvanced,
-    required this.showHistoryButton,
-    required this.toggleAdvanced,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topRight,
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            if (!showAdvanced)
-              AnimatedOpacity(
-                opacity: showHistoryButton ? 1 : 0,
-                duration: const Duration(milliseconds: 200),
-                child: CustomIconButton(
-                  onPressed: () async {
-                    final gate = context.ref.notifier(serverProvider).gate;
-                    gate.update(history: true);
-                    try {
-                      await context.push(() => const ReceiveHistoryPage());
-                    } finally {
-                      gate.update(history: false);
-                    }
-                  },
-                  child: const Icon(Icons.history),
+              const SizedBox(height: 12),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 27),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      NearbySignal(active: active, icon: active ? Icons.sensors_rounded : Icons.sensors_off_rounded),
+                      const SizedBox(height: 15),
+                      Text(
+                        server?.alias ?? alias,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 8),
+                      Semantics(
+                        liveRegion: true,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(20),
+                            color: active ? nearbyAccent(context).withValues(alpha: .13) : scheme.surfaceContainerHighest,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            child: Text(
+                              active ? strings.waiting : t.general.offline,
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.labelLarge?.copyWith(color: active ? nearbyAccent(context) : scheme.onSurfaceVariant),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (active) ...[
+                        Text(strings.scope, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+                        if (ips.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(ips.map((ip) => '#${ip.visualId}').toSet().join('  '), textAlign: TextAlign.center),
+                        ],
+                      ] else
+                        OutlinedButton.icon(
+                          onPressed: () => context.ref.notifier(serverProvider).gate.update(retry: true),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: Text(strings.retry, textAlign: TextAlign.center),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            CustomIconButton(
-              key: const ValueKey('info-btn'),
-              onPressed: toggleAdvanced,
-              child: const Icon(Icons.info),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _InfoBox extends StatelessWidget {
-  final ServerState? serverState;
-  final List<String> localIps;
-  final bool showAdvanced;
-
-  const _InfoBox({
-    required this.serverState,
-    required this.localIps,
-    required this.showAdvanced,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedCrossFade(
-      crossFadeState: showAdvanced ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-      duration: const Duration(milliseconds: 200),
-      firstChild: Container(),
-      secondChild: Align(
-        alignment: Alignment.topRight,
-        child: Padding(
-          padding: const EdgeInsets.all(15),
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(15),
-              child: Table(
-                columnWidths: const {
-                  0: IntrinsicColumnWidth(),
-                  1: IntrinsicColumnWidth(),
-                  2: IntrinsicColumnWidth(),
-                },
+              const SizedBox(height: 8),
+              ExpansionTile(
+                key: const ValueKey('info-btn'),
+                shape: const Border(),
+                leading: const Icon(Icons.info_outline),
+                title: Text(strings.connectionDetails),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                childrenPadding: const EdgeInsets.fromLTRB(17, 0, 17, 16),
                 children: [
-                  TableRow(
-                    children: [
-                      Text(t.receiveTab.infoBox.alias),
-                      const SizedBox(width: 10),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 30),
-                        child: SelectableText(serverState?.alias ?? '-'),
-                      ),
-                    ],
-                  ),
-                  TableRow(
-                    children: [
-                      Text(t.receiveTab.infoBox.ip),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (localIps.isEmpty) Text(t.general.unknown),
-                          ...localIps.map((ip) => SelectableText(ip)),
-                        ],
-                      ),
-                    ],
-                  ),
-                  TableRow(
-                    children: [
-                      Text(t.receiveTab.infoBox.port),
-                      const SizedBox(width: 10),
-                      SelectableText(serverState?.port.toString() ?? '-'),
-                    ],
-                  ),
+                  Text(t.receiveTab.infoBox.ip, style: theme.textTheme.labelMedium),
+                  if (ips.isEmpty) Text(t.general.unknown),
+                  for (final ip in ips) SelectableText(ip),
+                  const SizedBox(height: 10),
+                  Text(t.receiveTab.infoBox.port, style: theme.textTheme.labelMedium),
+                  SelectableText(server?.port.toString() ?? '–'),
                 ],
               ),
-            ),
+            ],
           ),
         ),
       ),
