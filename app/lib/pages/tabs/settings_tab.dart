@@ -8,12 +8,13 @@ import 'package:localsend_app/pages/changelog_page.dart';
 import 'package:localsend_app/pages/donation/donation_page.dart';
 import 'package:localsend_app/pages/settings/network_interfaces_page.dart';
 import 'package:localsend_app/pages/tabs/settings_tab_controller.dart';
+import 'package:localsend_app/provider/persistence_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/provider/version_provider.dart';
 import 'package:localsend_app/util/alias_generator.dart';
 import 'package:localsend_app/util/device_type_ext.dart';
 import 'package:localsend_app/util/i18n.dart';
-import 'package:localsend_app/util/native/device_info_helper.dart';
+import 'package:localsend_app/util/device_alias.dart';
 import 'package:localsend_app/util/native/macos_channel.dart';
 import 'package:localsend_app/util/native/pick_directory_path.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
@@ -275,9 +276,11 @@ class SettingsTab extends StatelessWidget {
                     controller: vm.aliasController,
                     allowEmpty: false,
                     onSubmitted: (confirmedAlias) async {
-                      final alias = confirmedAlias.trim();
+                      final current = ref.read(persistenceProvider);
+                      final systemAlias = current.getSystemAlias();
+                      final alias = normalizeDeviceAlias(confirmedAlias) ?? systemAlias;
                       vm.aliasController.text = alias;
-                      await ref.notifier(settingsProvider).setAlias(alias);
+                      await ref.notifier(settingsProvider).setAlias(alias == systemAlias ? null : alias);
                     },
                     actions: [
                       Tooltip(
@@ -290,25 +293,11 @@ class SettingsTab extends StatelessWidget {
                           icon: const Icon(Icons.casino),
                         ),
                       ),
-                      Builder(
-                        builder: (dialogContext) => Tooltip(
-                          message: t.settingsTab.network.useSystemName,
-                          child: IconButton(
-                            onPressed: () async {
-                              final systemName = await getDeviceName();
-                              if (systemName == null || !dialogContext.mounted) {
-                                return;
-                              }
-
-                              final isDialogOpen = ModalRoute.of(dialogContext)?.isCurrent ?? false;
-                              if (!isDialogOpen) {
-                                return;
-                              }
-
-                              vm.aliasController.text = systemName;
-                            },
-                            icon: const Icon(Icons.desktop_windows_rounded),
-                          ),
+                      Tooltip(
+                        message: t.settingsTab.network.useSystemName,
+                        child: IconButton(
+                          onPressed: () => vm.aliasController.text = ref.read(persistenceProvider).getSystemAlias(),
+                          icon: const Icon(Icons.desktop_windows_rounded),
                         ),
                       ),
                     ],
