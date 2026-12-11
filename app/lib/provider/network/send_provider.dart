@@ -64,23 +64,9 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     return {};
   }
 
-  /// The debug observer stringifies the state on every change,
-  /// so large file maps must be summarized to keep transfers responsive in debug mode.
   @override
-  String describeState(Map<String, SendSessionState> state) {
-    if (state.values.every((session) => session.files.length <= 10)) {
-      return state.toString();
-    }
-    return state.map((sessionId, session) {
-      if (session.files.length <= 10) {
-        return MapEntry(sessionId, session.toString());
-      }
-      return MapEntry(
-        sessionId,
-        session.copyWith(files: {}).toString().replaceFirst('files: {}', 'files: <${session.files.length} files>'),
-      );
-    }).toString();
-  }
+  String describeState(Map<String, SendSessionState> state) =>
+      'Sender(sessions: ${state.length}, files: ${state.values.fold<int>(0, (n, session) => n + session.files.length)})';
 
   /// Starts a session.
   /// If [background] is true, then the session closes itself on success and no pages will be open
@@ -195,7 +181,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
               // Sending the checksum is optional, so a file that cannot be read
               // here still gets a chance to be sent.
               // Errors caused by the cancellation are not logged.
-              _logger.warning('Could not calculate the checksum of ${file.name}', e);
+              _logger.warning('Could not calculate file checksum');
             }
           }
 
@@ -618,7 +604,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     }
 
     if (isRetry) {
-      _logger.info('Retrying ${file.file.fileName}');
+      _logger.info('Retrying transfer');
 
       ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: file.file.id, status: FileStatus.queue);
       state = state.updateSession(
@@ -702,7 +688,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       await for (final event in taskResult.events) {
         switch (event) {
           case HttpUploadFileStartedEvent():
-            _logger.info('Sending ${state[sessionId]?.files[event.fileId]?.file.fileName}');
+            _logger.info('Sending file');
             ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: event.fileId, status: FileStatus.sending);
           case HttpUploadFileProgressEvent():
             ref
@@ -725,7 +711,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
             _updateForegroundServiceProgress(sessionId);
             ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: event.fileId, status: FileStatus.finished);
           case HttpUploadFileFailedEvent():
-            _logger.warning('Error while sending file ${state[sessionId]?.files[event.fileId]?.file.fileName}: ${event.error}');
+            _logger.warning('File transfer failed');
             ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: event.fileId, status: FileStatus.failed);
             state = state.updateSession(
               sessionId: sessionId,

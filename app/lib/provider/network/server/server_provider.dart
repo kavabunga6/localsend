@@ -94,15 +94,10 @@ class ServerService extends Notifier<ServerState?> {
   @override
   bool updateShouldNotify(ServerState? prev, ServerState? next) => !identical(prev, next);
 
-  /// The debug observer stringifies the state on every change,
-  /// so large file maps must be summarized to keep transfers responsive in debug mode.
   @override
   String describeState(ServerState? state) {
     final session = state?.session;
-    if (session == null || session.files.length <= 10) {
-      return state.toString();
-    }
-    return state!.copyWith(session: session.copyWith(files: {})).toString().replaceFirst('files: {}', 'files: <${session.files.length} files>');
+    return 'Receiver(running: ${state != null}, status: ${session?.status}, files: ${session?.files.length ?? 0})';
   }
 
   /// Starts the server from user settings.

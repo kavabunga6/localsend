@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localsend_app/provider/device_info_provider.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/persistence_provider.dart';
+import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_isolates/isolate.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/model/device_info_result.dart';
@@ -87,5 +88,26 @@ void main() {
     expect(ref.read(serverProvider), isNull);
     expect(advertised(), isFalse);
     await events.close();
+
+    final settings = ref.notifier(settingsProvider);
+    await settings.setAlias('Updated');
+    await settings.setPort(55317);
+    await settings.setPort(90000);
+    await settings.setNetworkWhitelist(['Home']);
+    await settings.setNetworkBlacklist(['Other']);
+    await settings.setDiscoveryTimeout(1200);
+    await settings.setMulticastGroup('224.0.0.222');
+    await settings.setDeviceModel('Laptop');
+    final sync = ref.read(parentIsolateProvider).syncState;
+    expect(sync.alias, 'Updated');
+    expect(sync.port, 55317);
+    expect(sync.networkWhitelist, ['Home']);
+    expect(sync.networkBlacklist, ['Other']);
+    expect(sync.discoveryTimeout, 1200);
+    expect(sync.multicastGroup, '224.0.0.222');
+    expect(sync.deviceInfo.deviceModel, 'Laptop');
+    expect(sync.serverRunning, isFalse);
+    await settings.setNetworkWhitelist(null);
+    expect(ref.read(parentIsolateProvider).syncState.networkWhitelist, isNull);
   });
 }

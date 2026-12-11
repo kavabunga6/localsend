@@ -70,7 +70,7 @@ Future<FileSaveTarget> prepareFileSaveTarget({
     }
 
     if (parentUri != null) {
-      _logger.info('Using SAF to save file to $parentUri as $finalName');
+      _logger.info('Using SAF to save received file');
       final createdFile = await android_channel.createFileAndroid(
         parentUri: parentUri,
         fileName: finalName,
@@ -104,7 +104,7 @@ Future<FileSaveTarget> reopenFileSaveTarget(FileSaveTarget target) async {
 
   // The descriptor of the previous attempt was consumed by it, so the SAF
   // document has to be opened again.
-  _logger.info('Reopening ${target.displayPath}');
+  _logger.info('Reopening SAF document');
   return FileSaveTarget(
     path: null,
     fileDescriptor: await android_channel.openFileForWritingAndroid(uri: target.displayPath),
@@ -141,7 +141,7 @@ Future<(bool, String?)> saveCachedFileToGallery({
       createdDirectories: createdDirectories,
     );
 
-    _logger.info('Moving file from $cachedPath to $fallbackPath');
+    _logger.info('Moving received file to fallback folder');
     await File(cachedPath).rename(fallbackPath);
     return (false, fallbackPath);
   }

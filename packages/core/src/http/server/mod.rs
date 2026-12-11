@@ -130,7 +130,10 @@ impl AppState {
 /// A handle to a running server for interactions initiated by the application
 /// (as opposed to the event channels which are driven by incoming requests).
 pub struct ServerHandle {
-    v2: Option<Arc<V2State>>,
+    // Only the running server should own the event sender. A strong reference
+    // here would keep listen() alive after stop(), retaining the bridge and
+    // each previous visit's pending requests.
+    v2: Option<std::sync::Weak<V2State>>,
 
     /// The port the listeners are bound to.
     port: u16,
@@ -199,7 +202,7 @@ impl ServerHandle {
     ///
     /// Returns `true` when a session was cancelled.
     pub async fn cancel_v2_session(&self, session_id: &str) -> bool {
-        let Some(v2) = &self.v2 else {
+        let Some(v2) = self.v2.as_ref().and_then(std::sync::Weak::upgrade) else {
             return false;
         };
         let mut slot = v2.session.lock().await;
@@ -291,7 +294,7 @@ pub async fn start_with_port(
     });
 
     Ok(ServerHandle {
-        v2: state.v2.clone(),
+        v2: state.v2.as_ref().map(Arc::downgrade),
         port: bound_port,
         ipv6_bound,
         task: Mutex::new(Some(task)),

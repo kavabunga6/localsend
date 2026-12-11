@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart';
 import 'package:localsend_isolates/constants.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/model/discovery_event.dart';
@@ -15,6 +16,22 @@ final _logger = Logger('Discovery');
 final discoveryProvider = Provider((ref) {
   return DiscoveryService(ref);
 });
+
+/// Bound sockets and the TLS client are immutable for a discovery instance.
+/// A visibility-only change must not force a rebind or lose nearby devices.
+bool requiresDiscoveryRestart(SyncState a, SyncState b) {
+  const lists = ListEquality<String>();
+  return a.port != b.port ||
+      a.alias != b.alias ||
+      a.protocol != b.protocol ||
+      a.multicastGroup != b.multicastGroup ||
+      a.discoveryTimeout != b.discoveryTimeout ||
+      a.deviceInfo.deviceType != b.deviceInfo.deviceType ||
+      a.deviceInfo.deviceModel != b.deviceInfo.deviceModel ||
+      a.securityContext != b.securityContext ||
+      !lists.equals(a.networkWhitelist, b.networkWhitelist) ||
+      !lists.equals(a.networkBlacklist, b.networkBlacklist);
+}
 
 /// Owns the Rust discovery (`core/discovery`): the multicast sockets, the
 /// register requests answering announcements, the subnet scans and the store
@@ -57,9 +74,10 @@ class DiscoveryService {
     // bursts survive a tab change. The Rust side also checks the bound port.
     Timer? pulse;
     Future<void> syncVisibility(RsDiscovery discovery) async {
+      if (!identical(discovery, _discovery) || _restartRequested) return;
       final current = _ref.read(syncProvider).serverRunning;
       await discovery.setAnswerAnnouncements(answer: current);
-      if (current && identical(discovery, _discovery) && _ref.read(syncProvider).serverRunning) {
+      if (current && !_restartRequested && identical(discovery, _discovery) && _ref.read(syncProvider).serverRunning) {
         await discovery.announce();
       }
     }
@@ -72,13 +90,16 @@ class DiscoveryService {
     }
 
     _ref.stream(syncProvider).listen((event) {
-      if (event.prev.serverRunning != event.next.serverRunning) {
+      if (requiresDiscoveryRestart(event.prev, event.next)) {
+        restartListener();
+      } else if (event.prev.serverRunning != event.next.serverRunning) {
         final discovery = _discovery;
         if (discovery != null) updateVisibility(discovery);
       }
     });
 
     while (true) {
+      _retryCompleter = Completer();
       final syncState = _ref.read(syncProvider);
 
       final RsDiscovery discovery;
@@ -102,7 +123,6 @@ class DiscoveryService {
       } catch (e) {
         _logger.warning('Could not start discovery (group: ${syncState.multicastGroup}, port: ${syncState.port})', e);
         // Wait for the next restart request instead of hot-looping
-        _retryCompleter = Completer();
         await _retryCompleter.future;
         continue;
       }
@@ -112,20 +132,27 @@ class DiscoveryService {
         _logger.warning('Discovery runs without multicast (group: ${syncState.multicastGroup}, port: ${syncState.port}): $multicastError');
       }
 
+      if (_retryCompleter.isCompleted || requiresDiscoveryRestart(syncState, _ref.read(syncProvider))) {
+        await discovery.stop();
+        continue;
+      }
       _discovery = discovery;
       updateVisibility(discovery);
       pulse = Timer.periodic(const Duration(seconds: 2), (_) {
         if (_ref.read(syncProvider).serverRunning) updateVisibility(discovery);
       });
 
-      await for (final event in discovery.listen()) {
-        if (!events.isClosed) {
-          events.add(event.toDiscoveryEvent());
+      try {
+        await for (final event in discovery.listen()) {
+          if (!_restartRequested && !events.isClosed) events.add(event.toDiscoveryEvent());
         }
+      } catch (_) {
+        _logger.warning('Discovery event stream closed unexpectedly');
+      } finally {
+        pulse.cancel();
+        _discovery = null;
+        await discovery.stop();
       }
-
-      pulse.cancel();
-      _discovery = null;
 
       if (_restartRequested) {
         // The stream ended because [restartListener] stopped the discovery.
@@ -146,6 +173,7 @@ class DiscoveryService {
     final discovery = _discovery;
     if (discovery != null) {
       // Ends the listen stream, which makes [startListener] rebind.
+      if (_restartRequested) return;
       _restartRequested = true;
       unawaited(discovery.stop());
     } else if (!_retryCompleter.isCompleted) {

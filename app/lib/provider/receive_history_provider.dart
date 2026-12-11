@@ -17,6 +17,9 @@ class ReceiveHistoryService extends ReduxNotifier<List<ReceiveHistoryEntry>> {
   ReceiveHistoryService(this._persistence);
 
   @override
+  String describeState(List<ReceiveHistoryEntry> state) => 'History(entries: ${state.length})';
+
+  @override
   List<ReceiveHistoryEntry> init() => _persistence.getReceiveHistory();
 }
 

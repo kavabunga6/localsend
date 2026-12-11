@@ -8,17 +8,16 @@ import 'package:refena_flutter/refena_flutter.dart';
 /// It contains all the security related data for HTTPS communication.
 final securityProvider = ReduxProvider<SecurityService, StoredSecurityContext>(
   (ref) {
-    return SecurityService(ref.read(persistenceProvider));
-  },
-  onChanged: (_, next, ref) {
-    ref.redux(parentIsolateProvider).dispatch(IsolateSyncSecurityContextAction(securityContext: next));
+    return SecurityService(ref.read(persistenceProvider), ref.notifier(parentIsolateProvider));
   },
 );
 
 class SecurityService extends ReduxNotifier<StoredSecurityContext> {
   final PersistenceService _persistence;
 
-  SecurityService(this._persistence);
+  final IsolateController _isolates;
+
+  SecurityService(this._persistence, this._isolates);
 
   @override
   StoredSecurityContext init() {
@@ -32,6 +31,7 @@ class ResetSecurityContextAction extends AsyncReduxAction<SecurityService, Store
   Future<StoredSecurityContext> reduce() async {
     final securityContext = await generateSecurityContext();
     await notifier._persistence.setSecurityContext(securityContext);
+    external(notifier._isolates).dispatch(IsolateSyncSecurityContextAction(securityContext: securityContext));
     return securityContext;
   }
 }

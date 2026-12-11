@@ -18,6 +18,7 @@ import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localsend_isolates/rust/api/crypto.dart' as crypto;
 import 'package:localsend_isolates/rust/api/server.dart';
 import 'package:localsend_isolates/rust/frb_generated.dart';
 import 'package:localsend_isolates/util/future_queue.dart';
@@ -34,7 +35,13 @@ class _ReceiveSession {
 
 void main() {
   test('new session works after receiver-side cancel during transfer', () async {
-    final dylib = File('${Directory.current.path}/../../target/debug/librust_lib_localsend_app.dylib');
+    final target = Platform.environment['CARGO_TARGET_DIR'] ?? '../../target';
+    final filename = Platform.isMacOS
+        ? 'librust_lib_localsend_app.dylib'
+        : Platform.isWindows
+        ? 'rust_lib_localsend_app.dll'
+        : 'librust_lib_localsend_app.so';
+    final dylib = File('$target/debug/$filename');
     if (!dylib.existsSync()) {
       markTestSkipped('Rust dylib not built (cargo build -p rust_lib_localsend_app)');
       return;
@@ -43,14 +50,16 @@ void main() {
 
     final tempDir = await Directory.systemTemp.createTemp('cancel_repro');
 
+    final identity = await crypto.generateSecurityContext();
+    final sender = await crypto.generateSecurityContext();
     final server = await startServer(
       port: _port,
-      tls: null,
+      tls: TlsConfig(cert: identity.certificate, privateKey: identity.privateKey),
       alias: 'Receiver',
       version: '2.2',
       deviceModel: 'Test',
       deviceType: null,
-      fingerprint: 'RECEIVER-FINGERPRINT',
+      fingerprint: identity.certificateHash,
       pin: null,
       verifyChecksums: true,
       web: const WebParams(
@@ -97,7 +106,10 @@ void main() {
             unawaited(
               Future(() async {
                 session = _ReceiveSession(sessionId, files.keys.toSet());
-                await server.respondPrepareUpload(acceptedFileIds: files.keys.toList());
+                // A late decision must not consume this request, even if it
+                // names exactly the same files.
+                await expectLater(server.respondPrepareUpload(sessionId: 'stale', acceptedFileIds: files.keys.toList()), throwsA(anything));
+                await server.respondPrepareUpload(sessionId: sessionId, acceptedFileIds: files.keys.toList());
               }),
             );
           case RsServerEvent_FileUpload(:final sessionId, :final fileId, :final file):
@@ -135,20 +147,24 @@ void main() {
       }
     }();
 
-    // --- Sender side (plain HTTP) ---
-    final client = HttpClient();
+    final context = SecurityContext(withTrustedRoots: false)
+      ..useCertificateChainBytes(utf8.encode(sender.certificate))
+      ..usePrivateKeyBytes(utf8.encode(sender.privateKey));
+    final client = HttpClient(context: context)
+      ..badCertificateCallback = (cert, host, port) =>
+          host == '127.0.0.1' && port == _port && cert.pem.replaceAll(RegExp(r'\s'), '') == identity.certificate.replaceAll(RegExp(r'\s'), '');
 
     Future<(int, String)> prepareUpload(List<String> fileIds, {required int size}) async {
-      final req = await client.postUrl(Uri.parse('http://127.0.0.1:$_port/api/localsend/v2/prepare-upload'));
+      final req = await client.postUrl(Uri.parse('https://127.0.0.1:$_port/api/localsend/v2/prepare-upload'));
       req.headers.contentType = ContentType.json;
       req.write(
         jsonEncode({
           'info': {
             'alias': 'Sender',
             'version': '2.2',
-            'fingerprint': 'SENDER-FINGERPRINT',
+            'fingerprint': sender.certificateHash,
             'port': 1,
-            'protocol': 'http',
+            'protocol': 'https',
             'download': false,
           },
           'files': {
@@ -171,7 +187,7 @@ void main() {
     // [senderAbort] completes (like the sender's cancellation token).
     Future<int> upload(String sessionId, String fileId, String token, int size, {bool abortable = false}) async {
       final req = await client.postUrl(
-        Uri.parse('http://127.0.0.1:$_port/api/localsend/v2/upload?sessionId=$sessionId&fileId=$fileId&token=$token'),
+        Uri.parse('https://127.0.0.1:$_port/api/localsend/v2/upload?sessionId=$sessionId&fileId=$fileId&token=$token'),
       );
       req.headers.contentLength = size;
       var aborted = false;
@@ -247,9 +263,7 @@ void main() {
 
     client.close(force: true);
     await server.stop();
-    // The event stream does not close on stop (the server handle keeps the
-    // event channel alive), matching the app which never awaits it either.
-    unawaited(eventLoop);
+    await eventLoop.timeout(const Duration(seconds: 5));
     await tempDir.delete(recursive: true);
   });
 }

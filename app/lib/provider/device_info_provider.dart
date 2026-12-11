@@ -4,7 +4,6 @@ import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_isolates/constants.dart';
-import 'package:localsend_isolates/isolate.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:localsend_isolates/model/device_info_result.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -23,9 +22,6 @@ final deviceInfoProvider = ViewProvider<DeviceInfoResult>(
       deviceModel: deviceModel ?? rawInfo.deviceModel,
       androidSdkInt: rawInfo.androidSdkInt,
     );
-  },
-  onChanged: (_, next, ref) {
-    ref.redux(parentIsolateProvider).dispatch(IsolateSyncDeviceInfoAction(deviceInfo: next));
   },
 );
 

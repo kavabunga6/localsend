@@ -49,12 +49,18 @@ class IsolateSyncDeviceInfoAction extends ReduxAction<IsolateController, ParentI
 }
 
 class IsolateSyncSettingsAction extends ReduxAction<IsolateController, ParentIsolateState> {
+  final String alias;
+  final int port;
+  final DeviceInfoResult deviceInfo;
   final List<String>? networkWhitelist;
   final List<String>? networkBlacklist;
   final String multicastGroup;
   final int discoveryTimeout;
 
   IsolateSyncSettingsAction({
+    required this.alias,
+    required this.port,
+    required this.deviceInfo,
     required this.networkWhitelist,
     required this.networkBlacklist,
     required this.multicastGroup,
@@ -66,6 +72,9 @@ class IsolateSyncSettingsAction extends ReduxAction<IsolateController, ParentIso
     dispatch(
       _PublishSyncStateAction(
         syncState: state.syncState.copyWith(
+          alias: alias,
+          port: port,
+          deviceInfo: deviceInfo,
           networkWhitelist: networkWhitelist,
           networkBlacklist: networkBlacklist,
           multicastGroup: multicastGroup,

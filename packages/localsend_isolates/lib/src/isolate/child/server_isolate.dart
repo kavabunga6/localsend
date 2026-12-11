@@ -19,6 +19,8 @@ import 'package:logging/logging.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:typed_isolates/typed_isolates.dart';
 
+part 'receive_upload.dart';
+
 final _logger = Logger('HttpServerIsolate');
 
 sealed class BaseHttpServerTask {}
@@ -103,7 +105,10 @@ class HttpServerPrepareUploadDecisionTask implements BaseHttpServerTask {
   /// `null` declines the request.
   final HttpServerReceiveConfig? config;
 
+  final String sessionId;
+
   HttpServerPrepareUploadDecisionTask({
+    required this.sessionId,
     required this.config,
   });
 }
@@ -383,6 +388,14 @@ final _receiveSessionProvider = Provider((ref) => _ReceiveSessionHolder());
 
 class _ReceiveSessionHolder {
   _ReceiveSession? session;
+  String? pending;
+  int generation = 0;
+
+  void reset() {
+    generation++;
+    session = null;
+    pending = null;
+  }
 }
 
 Future<void> setupHttpServerIsolate(
@@ -405,6 +418,8 @@ Future<void> setupHttpServerIsolate(
     handler: (ref, task) async {
       switch (task.data) {
         case HttpServerStartTask startTask:
+          final holder = ref.read(_receiveSessionProvider)..reset();
+          final generation = holder.generation;
           final syncState = ref.read(syncProvider);
           final Stream<RsServerEvent> events;
           try {
@@ -458,7 +473,7 @@ Future<void> setupHttpServerIsolate(
 
           try {
             await for (final event in events) {
-              final holder = ref.read(_receiveSessionProvider);
+              if (generation != holder.generation) break;
               switch (event) {
                 case RsServerEvent_Register(:final ip, :final info):
                   emit(HttpServerRegisterEvent(ip: ip, info: info));
@@ -466,6 +481,7 @@ Future<void> setupHttpServerIsolate(
                   // The Rust server is the authority on the single-session
                   // invariant: a new request means the old session is over.
                   holder.session = null;
+                  holder.pending = sessionId;
                   emit(
                     HttpServerPrepareUploadEvent(
                       sessionId: sessionId,
@@ -492,6 +508,7 @@ Future<void> setupHttpServerIsolate(
                     () => FutureQueue(onError: (e, st) => _logger.severe('Unexpected error while receiving file $fileId', e, st)),
                   );
                   queue.add(() async {
+                    if (!identical(holder.session, session)) return;
                     emit(
                       HttpServerFileUploadEvent(
                         sessionId: sessionId,
@@ -520,6 +537,7 @@ Future<void> setupHttpServerIsolate(
                     ),
                   );
                 case RsServerEvent_PrepareUploadAborted(:final sessionId):
+                  if (holder.pending == sessionId) holder.pending = null;
                   emit(
                     HttpServerPrepareUploadAbortedEvent(
                       sessionId: sessionId,
@@ -551,12 +569,12 @@ Future<void> setupHttpServerIsolate(
                 case RsServerEvent_Show(:final args):
                   emit(HttpServerShowEvent(args: args));
                 case RsServerEvent_ListenerFailed(:final error):
-                  ref.read(_receiveSessionProvider).session = null;
+                  holder.reset();
                   emit(HttpServerListenerFailedEvent(error: error));
               }
             }
           } finally {
-            ref.read(_receiveSessionProvider).session = null;
+            if (generation == holder.generation) holder.reset();
             sendToMain(
               IsolateTaskStreamResult.done(
                 id: task.id,
@@ -565,7 +583,7 @@ Future<void> setupHttpServerIsolate(
           }
           return;
         case HttpServerStopTask _:
-          ref.read(_receiveSessionProvider).session = null;
+          ref.read(_receiveSessionProvider).reset();
           await ref.read(httpServerProvider).stop();
           sendToMain(
             IsolateTaskStreamResult.done(
@@ -574,11 +592,20 @@ Future<void> setupHttpServerIsolate(
           );
           return;
         case HttpServerPrepareUploadDecisionTask decisionTask:
+          final holder = ref.read(_receiveSessionProvider);
           final config = decisionTask.config;
+          final id = decisionTask.sessionId;
+          if (holder.pending != id || (config != null && config.sessionId != id)) return;
+          holder.pending = null;
           // An empty fileNameMap accepts nothing: the Rust server responds
           // with 204 and creates no session.
-          ref.read(_receiveSessionProvider).session = config == null || config.fileNameMap.isEmpty ? null : _ReceiveSession(config);
-          await ref.read(httpServerProvider).respondPrepareUpload(acceptedFileIds: config?.fileNameMap.keys.toList());
+          final session = holder.session = config == null || config.fileNameMap.isEmpty ? null : _ReceiveSession(config);
+          try {
+            await ref.read(httpServerProvider).respondPrepareUpload(sessionId: id, acceptedFileIds: config?.fileNameMap.keys.toList());
+          } catch (_) {
+            if (identical(holder.session, session)) holder.session = null;
+            _logger.warning('Upload request ended before the decision arrived');
+          }
           return;
         case HttpServerCancelSessionTask cancelTask:
           final holder = ref.read(_receiveSessionProvider);
@@ -616,135 +643,4 @@ Future<void> setupHttpServerIsolate(
       }
     },
   );
-}
-
-/// Receives a single file without involving the main isolate:
-/// resolves the save target, lets the Rust server write the file and applies
-/// the post-processing (timestamps, gallery).
-///
-/// [emit]s [HttpServerFileUploadProgressEvent]s while the file is being
-/// received, followed by a final [HttpServerFileUploadResultEvent].
-Future<void> _handleFileUpload({
-  required Ref ref,
-  required _ReceiveSession session,
-  required String sessionId,
-  required String fileId,
-  required FileDto file,
-  required void Function(HttpServerEvent event) emit,
-}) async {
-  final config = session.config;
-  final desiredName = config.fileNameMap[fileId]!;
-  final dartFile = file.toDart();
-  final isImage = dartFile.fileType == FileType.image;
-  final shouldSaveToGallery = config.saveToGallery && (isImage || dartFile.fileType == FileType.video);
-
-  void emitFailed(Object e) {
-    emit(
-      HttpServerFileUploadResultEvent(
-        sessionId: sessionId,
-        fileId: fileId,
-        path: null,
-        savedToGallery: false,
-        error: e.humanErrorMessage,
-      ),
-    );
-  }
-
-  _logger.info('Saving ${dartFile.fileName}');
-
-  final FileSaveTarget target;
-  try {
-    // A previous attempt at this file already picked a destination, which this
-    // attempt overwrites instead of creating a numbered version.
-    final previous = session.targets[fileId];
-    target = previous != null
-        ? await reopenFileSaveTarget(previous)
-        : await prepareFileSaveTarget(
-            destinationDirectory: config.destinationDirectory,
-            cacheDirectory: config.cacheDirectory,
-            fileName: desiredName,
-            saveToGallery: shouldSaveToGallery,
-            createdDirectories: session.createdDirectories,
-            androidSdkInt: config.androidSdkInt,
-          );
-    session.targets[fileId] = target;
-  } catch (e, st) {
-    _logger.severe('Failed to prepare save target', e, st);
-
-    // The Rust server is still waiting for the target; failing it ends the
-    // sender's request which would otherwise hang forever.
-    try {
-      await ref.read(httpServerProvider).failFileUpload(sessionId: sessionId, fileId: fileId);
-    } catch (e) {
-      _logger.warning('Could not fail the pending file upload', e);
-    }
-
-    emitFailed(e);
-    return;
-  }
-
-  try {
-    // The Rust server writes the file and reports the progress.
-    final progressStream = ref
-        .read(httpServerProvider)
-        .respondFileUpload(
-          sessionId: sessionId,
-          fileId: fileId,
-          path: target.path,
-          fileDescriptor: target.fileDescriptor,
-          fileSize: dartFile.size,
-        );
-    await for (final progress in progressStream) {
-      emit(
-        HttpServerFileUploadProgressEvent(
-          sessionId: sessionId,
-          fileId: fileId,
-          progress: progress,
-        ),
-      );
-    }
-  } catch (e, st) {
-    // The incomplete file is kept: a retry of this file overwrites it, and
-    // otherwise it stays behind as the partial file of a failed transfer.
-    _logger.severe('Failed to save file', e, st);
-    emitFailed(e);
-    return;
-  }
-
-  try {
-    String? filePath;
-    bool savedToGallery = false;
-    if (shouldSaveToGallery) {
-      (savedToGallery, filePath) = await saveCachedFileToGallery(
-        cachedPath: target.displayPath,
-        destinationDirectory: config.destinationDirectory,
-        fileName: desiredName,
-        isImage: isImage,
-        createdDirectories: session.createdDirectories,
-      );
-    } else {
-      filePath = target.displayPath;
-      final path = target.path;
-      if (Platform.isAndroid && path != null) {
-        // Scan before reporting success so Android can handle the saved file correctly
-        // when it is moved to Trash, allowing another file with the same name.
-        // https://github.com/localsend/localsend/issues/2007
-        await scanFileAndroid(path: path);
-      }
-    }
-
-    _logger.info('Saved ${dartFile.fileName}.');
-    emit(
-      HttpServerFileUploadResultEvent(
-        sessionId: sessionId,
-        fileId: fileId,
-        path: filePath,
-        savedToGallery: savedToGallery,
-        error: null,
-      ),
-    );
-  } catch (e, st) {
-    _logger.severe('Failed to post-process file', e, st);
-    emitFailed(e);
-  }
 }

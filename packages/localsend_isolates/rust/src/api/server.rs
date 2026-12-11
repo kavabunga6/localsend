@@ -501,11 +501,18 @@ impl RsHttpServer {
     /// Passing `None` declines the request.
     pub async fn respond_prepare_upload(
         &self,
+        session_id: String,
         accepted_file_ids: Option<Vec<String>>,
     ) -> anyhow::Result<()> {
-        let Some((_, decision_tx)) = self.pending_decision.lock().await.take() else {
-            return Err(anyhow::anyhow!("No pending prepare-upload request"));
-        };
+        // A decision may have crossed a disconnect and a new request while
+        // travelling through the UI and server isolates. Check the ID under
+        // the lock and leave the newer pending request untouched.
+        let (_, decision_tx) = self
+            .pending_decision
+            .lock()
+            .await
+            .take_if(|(sid, _)| sid == &session_id)
+            .ok_or_else(|| anyhow::anyhow!("Prepare-upload request already ended"))?;
 
         let decision = match accepted_file_ids {
             Some(ids) => PrepareUploadDecisionV2::Accept(ids.into_iter().collect()),
