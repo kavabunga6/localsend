@@ -3,6 +3,8 @@ import 'dart:io';
 
 // Runs with a standalone Dart SDK before Flutter packages are available.
 // ignore: always_use_package_imports
+// Standalone smoke test, deliberately usable without Flutter package resolution.
+// ignore: avoid_relative_lib_imports
 import '../lib/provider/network/server/receive_gate.dart';
 
 void verify(bool ok, String label) {

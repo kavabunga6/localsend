@@ -181,7 +181,9 @@ class _ReceivePageState extends State<ReceivePage> with Refena {
                                                               final session = current?.session;
                                                               if (current == null || !current.https || current.web != null ||
                                                                   session == null || session.status != SessionStatus.waiting ||
-                                                                  session.sessionId != sessionId || session.sender.fingerprint != peer) return false;
+                                                                  session.sessionId != sessionId || session.sender.fingerprint != peer) {
+                                                                return false;
+                                                              }
                                                               return ref.read(persistenceProvider).verifySender(peer);
                                                             },
                                                           ),
