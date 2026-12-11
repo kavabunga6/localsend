@@ -18,9 +18,9 @@ class _ReceiveTrustTileState extends State<ReceiveTrustTile> {
     final strings = ReceiveStrings(context);
     final count = store.verifiedSenders.length;
     return ListTile(
-      contentPadding: EdgeInsets.zero,
-      title: Text('${strings.trusted}: $count'),
-      subtitle: count == 0 ? Text(strings.pairing) : null,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+      title: Text('${strings.trusted}: $count', style: Theme.of(context).textTheme.bodyMedium),
+      subtitle: count == 0 ? Text(strings.pairing, style: Theme.of(context).textTheme.bodySmall) : null,
       trailing: count == 0
           ? null
           : IconButton(

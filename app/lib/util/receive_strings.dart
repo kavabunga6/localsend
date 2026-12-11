@@ -8,6 +8,12 @@ class ReceiveStrings {
   String get noDevices => _ru ? 'Пока нет получателей' : 'No receivers nearby';
   String get openReceive => _ru ? 'Откройте «Приём» на другом устройстве в этой сети.' : 'Open Receive on another device on this network.';
   String get connectionDetails => _ru ? 'Параметры подключения' : 'Connection details';
+  String get thisDevice => _ru ? 'Это устройство' : 'This device';
+  String get appearance => _ru ? 'Оформление' : 'Appearance';
+  String get window => _ru ? 'Окно и запуск' : 'Window and startup';
+  String get controls => _ru ? 'Дополнительно' : 'More options';
+  String get advancedHint => _ru ? 'Показать параметры сети и проверки файлов.' : 'Show network and file verification settings.';
+  String get resetFolder => _ru ? 'Вернуть стандартную папку' : 'Restore default folder';
   String get waiting => _ru ? 'Приём включён' : 'Ready to receive';
   String get scope => _ru
       ? 'Оставьте вкладку «Приём» открытой. Выход с вкладки прерывает передачу.'

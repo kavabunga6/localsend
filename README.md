@@ -13,7 +13,7 @@ The comparison is against [upstream v1.19.0](https://github.com/localsend/locals
 | Visibility | The receiving service is controlled separately from the active tab. | Open **Receive** to be discoverable and accept files; leaving closes the listener. Windows keeps receiving when an open, visible window only loses focus if session-lock notifications are available. |
 | Automatic acceptance | Upstream Quick Save and favorite-based controls. | Automatic receipt requires explicit trust after comparing device fingerprints, tied to the peer's TLS identity. A matching name or favorite is not enough. |
 | Device names | Suggests generated aliases. | Defaults to the system name (model fallback on Android) and preserves saved aliases. |
-| Sending UI | Material navigation and device list. | Finder-inspired desktop sidebar, nearby-device tiles for ordinary sends, compact file selection, and a Receive panel with explicit status and collapsible connection details. Mobile keeps bottom navigation. |
+| Sending UI | Material navigation and device list. | Finder-inspired desktop sidebar, nearby-device tiles for ordinary sends, compact file selection, and a Receive panel with explicit status and collapsible connection details, and grouped settings with network controls kept under Advanced. Mobile keeps bottom navigation. |
 | Web transfers | Browser-based sharing is available. | Web-link sending and receiving are disabled. |
 | Build and distribution | Upstream stores, packages, signing and release pipelines. | Independent previews and [GitHub Actions](docs/builds.md#github-actions-on-the-fork) for Windows, macOS and Android. The Android package ID is separate. No upstream store or signing credentials. |
 
