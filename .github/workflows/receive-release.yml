@@ -58,6 +58,13 @@ jobs:
           assert source.count(marker) == 1
           insertion = "        # Seal nested code before the outer bundle on clean runners.\n        helper = bundle/'Contents/Library/LoginItems/LaunchAtLoginHelper.app'\n        require(helper.is_dir(), 'Missing expected LoginItems helper.')\n        run(app,'codesign','--force','--sign','-','--timestamp=none',\n            '--preserve-metadata=entitlements',helper)\n        run(app,'codesign','--verify','--strict','--verbose=2',helper)\n        run(app,'codesign','--force','--sign','-','--timestamp=none',\n            '--entitlements',app/'macos/Runner/Release.entitlements',bundle)\n        print('Re-signed login helper and application ad hoc; verifying nested signatures, architectures and sandbox.')\n"
           patched = source.replace(marker, insertion + marker)
+          fixes = (
+              ("run(app,'lipo','-verify_arch','arm64','x86_64',binary)", "run(app,'lipo',binary,'-verify_arch','arm64','x86_64')"),
+              ("['codesign','-d','--entitlements','-',str(bundle)]", "['codesign','-d','--entitlements','-','--xml',str(bundle)]"),
+          )
+          for old, new in fixes:
+              assert patched.count(old) == 1
+              patched = patched.replace(old, new)
           compile(patched, str(p), 'exec')
           p.write_text(patched, encoding='utf-8')
           PY
@@ -67,7 +74,7 @@ jobs:
           python3 support/scripts/build_receive_desktop.py macos --out release-out --version-name 1.19.4
           ditto -x -k release-out/ReceiveTab-1.19.4-macOS-universal-adhoc.zip "$RUNNER_TEMP/mac-archive-check"
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/mac-archive-check/Receive Tab Preview.app"
-          lipo -archs "$RUNNER_TEMP/mac-archive-check/Receive Tab Preview.app/Contents/MacOS/LocalSend"
+          lipo "$RUNNER_TEMP/mac-archive-check/Receive Tab Preview.app/Contents/MacOS/LocalSend" -archs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: receive-tab-macos
