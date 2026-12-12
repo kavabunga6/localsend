@@ -143,6 +143,15 @@ def desktop(base, target, out, version_name):
         require(info['CFBundleIdentifier']=='local.receivetab.preview','Wrong bundle ID.')
         require(info.get('LSMinimumSystemVersion')=='12.0', 'Unexpected minimum macOS version.')
         require('NSServices' not in info, 'Preview must not register the upstream system service.')
+        # The login-item embed phase can leave a stale signature on clean CI.
+        # Seal it before the outer bundle without granting the helper new entitlements.
+        helper = bundle/'Contents/Library/LoginItems/LaunchAtLoginHelper.app'
+        require(helper.is_dir(), 'Missing expected LoginItems helper.')
+        run(app,'codesign','--force','--sign','-','--timestamp=none',
+            '--preserve-metadata=entitlements',helper)
+        run(app,'codesign','--verify','--strict','--verbose=2',helper)
+        run(app,'codesign','--force','--sign','-','--timestamp=none',
+            '--entitlements',app/'macos/Runner/Release.entitlements',bundle)
         run(app,'codesign','--verify','--deep','--strict','--verbose=2',bundle)
         signature=sp.run(['codesign','-dvv',str(bundle)],capture_output=True,check=True,text=True)
         require('Signature=adhoc' in signature.stderr, 'Expected ad hoc signature.')
@@ -152,8 +161,8 @@ def desktop(base, target, out, version_name):
             and any(parent.suffix == '.framework' and parent.stem == p.name for parent in p.parents)
         ]
         for binary in [bundle/'Contents/MacOS/LocalSend', *bundle.rglob('*.dylib'), *framework_binaries]:
-            run(app,'lipo','-verify_arch','arm64','x86_64',binary)
-        entitlements = sp.run(['codesign','-d','--entitlements','-',str(bundle)],
+            run(app,'lipo',binary,'-verify_arch','arm64','x86_64')
+        entitlements = sp.run(['codesign','-d','--entitlements','-','--xml',str(bundle)],
                               capture_output=True,check=True).stdout
         for key in ('app-sandbox', 'network.client', 'network.server'):
             require(plistlib.loads(entitlements).get('com.apple.security.'+key) is True,
@@ -166,6 +175,10 @@ def desktop(base, target, out, version_name):
         shutil.move(bundle,pack/'Receive Tab Preview.app')
         run(app,'ditto','-c','-k','--sequesterRsrc',pack,artifact)
         run(app,'unzip','-tq',artifact)
+        extracted=base/'MacArchiveCheck'
+        run(app,'ditto','-x','-k',artifact,extracted)
+        run(app,'codesign','--verify','--deep','--strict','--verbose=2',
+            extracted/'Receive Tab Preview.app')
     digest=hashlib.sha256(artifact.read_bytes()).hexdigest()
     artifact.with_suffix('.zip.sha256').write_text(digest+'  '+artifact.name+'\n')
     print(artifact.name,digest)
