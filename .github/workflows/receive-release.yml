@@ -49,25 +49,17 @@ jobs:
       - name: Package from the tagged checkout
         shell: bash
         run: |
+          set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          packer = Path('support/scripts/build_receive_desktop.py')
-          source = packer.read_text(encoding='utf-8')
+          p = Path('support/scripts/build_receive_desktop.py')
+          source = p.read_text(encoding='utf-8')
           marker = "        run(app,'codesign','--verify','--deep','--strict','--verbose=2',bundle)\n"
           assert source.count(marker) == 1
-          replacement = """        # LaunchAtLogin's embed phase tries to sign with an Xcode identity
-        # unavailable on a clean runner. Seal the helper before its parent.
-        helper = bundle/'Contents/Library/LoginItems/LaunchAtLoginHelper.app'
-        require(helper.is_dir(), 'Missing expected LoginItems helper.')
-        run(app,'codesign','--force','--sign','-','--timestamp=none',
-            '--preserve-metadata=entitlements',helper)
-        run(app,'codesign','--verify','--strict','--verbose=2',helper)
-        run(app,'codesign','--force','--sign','-','--timestamp=none',
-            '--entitlements',app/'macos/Runner/Release.entitlements',bundle)
-        print('Re-signed login helper and application ad hoc; checking nested signatures, architectures and sandbox.')
-          """
-          packer.write_text(source.replace(marker, replacement + marker), encoding='utf-8')
-          compile(packer.read_text(encoding='utf-8'), str(packer), 'exec')
+          insertion = "        # Seal nested code before the outer bundle on clean runners.\n        helper = bundle/'Contents/Library/LoginItems/LaunchAtLoginHelper.app'\n        require(helper.is_dir(), 'Missing expected LoginItems helper.')\n        run(app,'codesign','--force','--sign','-','--timestamp=none',\n            '--preserve-metadata=entitlements',helper)\n        run(app,'codesign','--verify','--strict','--verbose=2',helper)\n        run(app,'codesign','--force','--sign','-','--timestamp=none',\n            '--entitlements',app/'macos/Runner/Release.entitlements',bundle)\n        print('Re-signed login helper and application ad hoc; verifying nested signatures, architectures and sandbox.')\n"
+          patched = source.replace(marker, insertion + marker)
+          compile(patched, str(p), 'exec')
+          p.write_text(patched, encoding='utf-8')
           PY
           test "$(git diff --name-only)" = 'support/scripts/build_receive_desktop.py'
           git diff --check
