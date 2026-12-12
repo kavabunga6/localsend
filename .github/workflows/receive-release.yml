@@ -65,7 +65,7 @@ jobs:
         run(app,'codesign','--force','--sign','-','--timestamp=none',
             '--entitlements',app/'macos/Runner/Release.entitlements',bundle)
         print('Re-signed login helper and application ad hoc; checking nested signatures, architectures and sandbox.')
-"""
+          """
           packer.write_text(source.replace(marker, replacement + marker), encoding='utf-8')
           compile(packer.read_text(encoding='utf-8'), str(packer), 'exec')
           PY
